@@ -19,14 +19,23 @@
   ];
   const TD_YARDS = 80;
 
-  // Share of a prompt's pool, most famous first, that lands in tiers 1-4. The rest are deep balls.
-  const TIER_CUTS = [0.03, 0.1, 0.25, 0.5];
-  // A household name can't be a deep cut just because the pool is big:
-  // global fame rank below these limits caps the tier.
-  const GLOBAL_CAPS = [
-    [250, 2],
-    [1200, 3],
-    [4000, 4],
+  // Scoring model. Each player has a familiarity score (fame / 100, about 0-5.5): hand ratings 1-5
+  // set the band, data (Wikipedia readership, résumé) orders within it. For a prompt, a player's
+  // predicted share of all guesses is exp(K * familiarity) over the pool total, and the tier comes
+  // from that share, like "x% of players said this", computed before anyone plays.
+  const SHARE_K = 1.6;
+  const SHARE_CUTS = [0.06, 0.02, 0.006, 0.001]; // at or above: tiers 1-4; below: deep ball
+  const HOME_TEAM_BOOST = 4; // on a team prompt, players whose main franchise it was get named more
+  // Familiarity bounds on the share-based tier. However big the pool, names fans know are never
+  // deep cuts; however small, names almost nobody knows always are.
+  const FAME_CAPS = [
+    [500, 2], // household names: at most a short gain
+    [400, 3],
+    [200, 4], // anyone rated 2+ (known to team fans): at most explosive
+  ];
+  const FAME_FLOORS = [
+    [100, 5], // below 1.0: always a deep ball
+    [150, 4], // below 1.5: at least explosive
   ];
 
   const POSITIONS = {
@@ -201,13 +210,13 @@
       return { id: `letter-${l}`, q: `Name an NFL player with the letter ${L} in his name.`, test: (db, id) => db.norm[id].includes(l) };
     }),
     team: (db) => db.P.franchises.map((t) => ({
-      id: `team-${t}`, q: `Name anyone who played for the ${db.teamNick(t)}.`, note: FRANCHISE_NOTES[t] || "", test: (db, id) => db.hasTeam(id, t),
+      id: `team-${t}`, q: `Name anyone who played for the ${db.teamNick(t)}.`, note: FRANCHISE_NOTES[t] || "", homeTeam: t, test: (db, id) => db.hasTeam(id, t),
     })),
     teamMix: (db) => {
       const out = [];
       for (const t of db.P.franchises) {
         for (const [p, label] of POS_PROMPTS.slice(0, 5)) {
-          out.push({ id: `teampos-${t}-${p}`, q: `Name a ${label} who played for the ${db.teamNick(t)}.`, note: FRANCHISE_NOTES[t] || "", teams: [t], test: (db, id) => db.P.pos[id] === p && db.hasTeam(id, t) });
+          out.push({ id: `teampos-${t}-${p}`, q: `Name a ${label} who played for the ${db.teamNick(t)}.`, note: FRANCHISE_NOTES[t] || "", teams: [t], homeTeam: t, test: (db, id) => db.P.pos[id] === p && db.hasTeam(id, t) });
         }
       }
       const fr = db.P.franchises;
@@ -290,16 +299,17 @@
 
   // ---------------------------------------------------------------- pools and scoring
 
-  function tierFor(rank, size, globalRank, fame) {
-    if (fame === 0) return 5; // no Wikipedia article anywhere: a true deep cut
+  function tierFor(share, fame) {
+    if (fame === 0) return 5; // no Wikipedia article and no rating: a true deep cut
     let tier = 5;
-    for (let i = 0; i < TIER_CUTS.length; i++) {
-      if (rank < Math.max(i + 1, Math.round(TIER_CUTS[i] * size))) {
+    for (let i = 0; i < SHARE_CUTS.length; i++) {
+      if (share >= SHARE_CUTS[i]) {
         tier = i + 1;
         break;
       }
     }
-    for (const [limit, cap] of GLOBAL_CAPS) if (globalRank < limit) return Math.min(tier, cap);
+    for (const [below, floor] of FAME_FLOORS) if (fame < below) return Math.max(tier, floor);
+    for (const [min, cap] of FAME_CAPS) if (fame >= min) return Math.min(tier, cap);
     return tier;
   }
 
@@ -317,13 +327,16 @@
         answers.push({ id, rank: answers.length + 1 }); // ids ascend = fame descends
       }
     }
-    let prev = null;
+    let total = 0;
     for (const a of answers) {
-      const fame = db.P.fame[a.id];
-      // Equal fame always shares a tier.
-      a.tier = prev && prev.fame === fame ? prev.tier : tierFor(a.rank - 1, answers.length, db.fameRank(a.id), fame);
-      a.fame = fame;
-      prev = a;
+      a.fame = db.P.fame[a.id];
+      a.weight = Math.exp((SHARE_K * a.fame) / 100);
+      if (spec.homeTeam && db.P.primary[a.id] === db.P.franchises.indexOf(spec.homeTeam)) a.weight *= HOME_TEAM_BOOST;
+      total += a.weight;
+    }
+    for (const a of answers) {
+      a.share = a.weight / total;
+      a.tier = tierFor(a.share, a.fame);
     }
     const counts = [0, 0, 0, 0, 0, 0];
     for (const a of answers) counts[a.tier]++;

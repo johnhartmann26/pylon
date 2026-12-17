@@ -13,6 +13,7 @@ pageviews with the number of Wikipedia language editions covering the player, so
 
 Usage: python3 tools/build_data.py
 """
+import bisect
 import csv
 import glob
 import json
@@ -48,6 +49,7 @@ def fetch_sources():
     for y in range(FIRST_SEASON, LAST_SEASON + 1):
         download(f"{rel}/rosters/roster_{y}.csv", os.path.join(CACHE, "rosters", f"roster_{y}.csv"))
     download(f"{rel}/players/players.csv", os.path.join(CACHE, "players.csv"))
+    download(f"{rel}/draft_picks/draft_picks.csv", os.path.join(CACHE, "draft_picks.csv"))
     wd = os.path.join(CACHE, "wikidata.csv")
     if not os.path.exists(wd):
         q = ("SELECT ?item ?pfr ?title ?dob ?sl WHERE { ?item wdt:P3561 ?pfr . "
@@ -136,6 +138,40 @@ class DSU:
             self.p[rb] = ra
 
 
+def apply_familiarity(out):
+    """Blend hand ratings (tools/familiarity.csv, 1-5) with the data signal.
+
+    A rated player scores rating + up to 0.45 by his data fame among players with the same rating,
+    so ratings set the band and data orders within it. Unrated players top out just under 2,
+    scaled by data fame. A rating applies to the best-known player with that name.
+    """
+    ratings = {}
+    with open(os.path.join(ROOT, "tools", "familiarity.csv"), newline="") as fh:
+        for r in csv.DictReader(line for line in fh if not line.startswith("#")):
+            ratings[norm(r["name"]).replace(" ", "")] = int(r["rating"])
+    best = {}
+    for i, x in enumerate(out):
+        k = norm(x["n"]).replace(" ", "")
+        if k in ratings and (k not in best or x["f"] > out[best[k]]["f"]):
+            best[k] = i
+    rated = {i: ratings[k] for k, i in best.items()}
+    by_band = defaultdict(list)
+    for i, r in rated.items():
+        by_band[r].append(out[i]["f"])
+    for band in by_band.values():
+        band.sort()
+    top_unrated = max((x["f"] for i, x in enumerate(out) if i not in rated), default=1) or 1
+    for i, x in enumerate(out):
+        x["data"] = x["f"]
+        if i in rated:
+            band = by_band[rated[i]]
+            pct = (bisect.bisect_left(band, x["f"]) / max(1, len(band) - 1)) if len(band) > 1 else 0.5
+            x["f"] = round(rated[i] + 0.45 * pct, 3)
+        else:
+            x["f"] = round(1.9 * x["f"] / top_unrated, 3)
+    print(len(rated), "players rated by hand", file=sys.stderr)
+
+
 def main():
     fetch_sources()
 
@@ -164,7 +200,7 @@ def main():
         row_key.append(keys[0])
 
     players = defaultdict(lambda: {"names": Counter(), "last_name_season": 0, "pos": Counter(), "teams": set(),
-                                   "seasons": set(), "college": Counter(), "gsis": set(), "pfr": set(), "dob": set()})
+                                   "seasons": set(), "team_seasons": set(), "college": Counter(), "gsis": set(), "pfr": set(), "dob": set()})
     for r, k in zip(rows, row_key):
         p = players[dsu.find(k)]
         s = int(r["season"])
@@ -179,6 +215,7 @@ def main():
         fr = franchise(r["team"], s)
         if fr:
             p["teams"].add(fr)
+            p["team_seasons"].add((fr, s))
         p["seasons"].add(s)
         if r["college"]:
             p["college"][r["college"].strip()] += 1
@@ -284,6 +321,16 @@ def main():
             k -= 1
         return median.get(k, 0)
 
+    # Football resume for players drafted since 1980 (nflverse draft picks, from Pro Football Reference).
+    resume = {}
+    with open(os.path.join(CACHE, "draft_picks.csv"), newline="") as fh:
+        for r in csv.DictReader(fh):
+            val = (0.8 * (r["hof"] == "TRUE") + 0.12 * min(int(r["probowls"] or 0), 8)
+                   + 0.15 * min(int(r["allpro"] or 0), 5) + 0.004 * min(int(r["car_av"] or r["w_av"] or 0), 150))
+            for key in (r["gsis_id"], r["pfr_player_id"]):
+                if key:
+                    resume[key] = max(resume.get(key, 0), val)
+
     out = []
     matched = 0
     for p in players.values():
@@ -308,20 +355,24 @@ def main():
         fame = 0.0
         if title:
             fame = math.log10(pv + 1) + 0.9 * math.log10(sl + 1) + 0.1
-            # Fame earned outside football (actors, sprinters, wrestlers) shouldn't make a
-            # one-season player an obvious NFL answer.
-            fame *= {1: 0.6, 2: 0.75, 3: 0.88}.get(len(seasons), 1.0)
+            # Fame earned outside football (actors, sprinters, wrestlers) shouldn't make a short
+            # retired career an obvious NFL answer. Current players are exempt: rookies are who fans know now.
+            if seasons[-1] < LAST_SEASON - 1:
+                fame *= {1: 0.6, 2: 0.75, 3: 0.88}.get(len(seasons), 1.0)
+        fame += max([resume.get(k, 0) for k in list(p["gsis"]) + list(p["pfr"])] or [0])
         out.append({
             "n": p["display"],
             "alt": sorted(alts),
             "f": round(fame, 3),
             "pos": p["pos"].most_common(1)[0][0] if p["pos"] else "",
             "t": sorted(p["teams"]),
+            "pt": Counter(fr for fr, _ in p["team_seasons"]).most_common(1)[0][0] if p["team_seasons"] else "",
             "y0": seasons[0], "y1": seasons[-1], "ns": len(seasons),
             "c": p["college"].most_common(1)[0][0] if p["college"] else "",
             "dr": p.get("draft_round", 0),
         })
     print(len(out), "players,", matched, "matched to Wikipedia", file=sys.stderr)
+    apply_familiarity(out)
 
     out.sort(key=lambda x: (-x["f"], -x["ns"], x["n"]))  # ties: longer careers are easier to recall
     colleges = [c for c, _ in Counter(x["c"] for x in out if x["c"]).most_common()]
@@ -342,6 +393,7 @@ def main():
         "fame": [int(round(x["f"] * 100)) for x in out],
         "pos": "".join(x["pos"] or "-" for x in out),
         "teams": [team_mask(x["t"]) for x in out],
+        "primary": [fidx[x["pt"]] if x["pt"] else -1 for x in out],
         "y0": [x["y0"] for x in out],
         "y1": [x["y1"] for x in out],
         "ns": [x["ns"] for x in out],
