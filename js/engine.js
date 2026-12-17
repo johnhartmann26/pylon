@@ -383,8 +383,9 @@
   function judge(db, prompt, input) {
     const t = tokens(input);
     if (!t.length) return { kind: "empty" };
-    if (t.length === 1) return { kind: "oneword" };
     const k = nameKey(input);
+    // One word only works as an exact nickname ("Sweetness", "Megatron"); surnames alone are too ambiguous.
+    if (t.length === 1 && !db.byKey.has(k)) return { kind: "oneword" };
 
     const resolve = (ids, readAs) => {
       const valid = ids.filter((id) => prompt.valid.has(id));

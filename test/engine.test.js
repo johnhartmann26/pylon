@@ -124,3 +124,23 @@ test("share text", () => {
   const plays = [{ yards: 80 }, { yards: 5 }, { yards: 0 }, { yards: 50 }, { yards: 15 }, { yards: 30 }, { yards: 80 }];
   assert.equal(E.shareText(3, plays, "https://x.test/?n=3"), "Deep Ball No. 3\n260 yds · 2 TD\n🏈⬜⬛🟩🟨🟧🏈\nhttps://x.test/?n=3");
 });
+
+test("legends link to Wikipedia even when names are spelled differently", () => {
+  const fame = (name) => P.fame[Math.min(...db.byKey.get(E.nameKey(name)))];
+  for (const name of ["Jim Thorpe", "Y.A. Tittle", "Too Tall Jones", "Night Train Lane", "Brett Favre"]) {
+    assert.ok(fame(name) > 0, `${name} has no fame score`);
+  }
+});
+
+test("nicknames resolve, including one-word ones", () => {
+  const who = (input) => {
+    const ids = db.byKey.get(E.nameKey(input));
+    return ids ? P.name[Math.min(...ids)] : null;
+  };
+  assert.equal(who("Sweetness"), "Walter Payton");
+  assert.equal(who("Megatron"), "Calvin Johnson");
+  assert.equal(who("Mean Joe Greene"), "Joe Greene");
+  assert.equal(who("Beast Mode"), "Marshawn Lynch");
+  assert.equal(E.judge(db, steelers, "Mean Joe Greene").kind, "hit");
+  assert.equal(E.judge(db, steelers, "Greene").kind, "oneword");
+});

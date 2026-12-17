@@ -207,17 +207,61 @@ def main():
                 if r["college_name"] and not p["college"]:
                     p["college"][r["college_name"]] += 1
 
-    # Wikipedia match: PFR id first, then name + birth date.
-    wd_by_pfr, wd_by_name_dob = {}, defaultdict(list)
+    # Wikipedia match, strictest first: PFR id; squashed name + birth date; birth date + surname
+    # inside the article title (Ed "Too Tall" Jones); a name that is unique on both sides.
+    sq = lambda s: norm(s).replace(" ", "")
+    title_name = lambda t: re.sub(r'"[^"]*"\s*', "", re.sub(r"\s*\(.*\)$", "", t))
+    wd_by_pfr, wd_by_name_dob, wd_by_dob, wd_by_name = {}, defaultdict(set), defaultdict(set), defaultdict(set)
+    wd_rec = {}
     with open(os.path.join(CACHE, "wikidata.csv"), newline="") as fh:
         for r in csv.DictReader(fh):
-            pfr = r["pfr"].split("/")[-1]
-            sl = int(r["sl"] or 0)
-            rec = (r["title"], sl)
-            wd_by_pfr[pfr] = rec
-            if r["dob"]:
-                title_name = norm(re.sub(r"\s*\(.*\)$", "", r["title"]))
-                wd_by_name_dob[(title_name, r["dob"][:10])].append(rec)
+            qid = r["item"].rsplit("/", 1)[-1]
+            rec = (r["title"], int(r["sl"] or 0), qid)
+            wd_rec[qid] = rec
+            wd_by_pfr[r["pfr"].split("/")[-1]] = rec
+            wd_by_name[sq(title_name(r["title"]))].add(qid)
+            if re.match(r"\d{4}-\d\d-\d\d", r["dob"] or ""):
+                dob = r["dob"][:10]
+                wd_by_name_dob[(sq(title_name(r["title"])), dob)].add(qid)
+                wd_by_dob[dob].add(qid)
+    wd_alias = defaultdict(set)
+    alias_path = os.path.join(CACHE, "wikidata_aliases.csv")
+    if os.path.exists(alias_path):
+        with open(alias_path, newline="") as fh:
+            for r in csv.DictReader(fh):
+                wd_alias[r["item"].rsplit("/", 1)[-1]].add(r["alias"].strip())
+    # Hand-kept nicknames Wikidata lacks (tools/nicknames.csv), keyed by squashed player name.
+    curated = defaultdict(set)
+    with open(os.path.join(ROOT, "tools", "nicknames.csv"), newline="") as fh:
+        for r in csv.DictReader(fh):
+            curated[norm(r["name"]).replace(" ", "")].add(r["nickname"].strip())
+    roster_name_count = Counter(sq(p["display"]) for p in players.values() if "display" in p)
+
+    def match(p):
+        for pfr in p["pfr"]:
+            if pfr in wd_by_pfr:
+                return wd_by_pfr[pfr]
+        name = sq(p["display"])
+        last = norm(p["display"]).split(" ")[-1]
+        for dob in p["dob"]:
+            c = wd_by_name_dob.get((name, dob))
+            if c and len(c) == 1:
+                return wd_rec[next(iter(c))]
+        for dob in p["dob"]:
+            c = [q for q in wd_by_dob.get(dob, ()) if last in norm(wd_rec[q][0]).split(" ")]
+            if len(c) == 1:
+                return wd_rec[c[0]]
+        c = wd_by_name.get(name)
+        if c and len(c) == 1 and roster_name_count[name] == 1:
+            return wd_rec[next(iter(c))]
+        return None
+
+    def clean_alias(a):
+        a = re.sub(r'"([^"]*)"', r"\1", a).strip()
+        if not a or len(a) < 3 or len(a) > 40 or re.search(r"\d", a) or len(a.split()) > 4:
+            return None
+        return a
+
     pv_path = os.path.join(CACHE, "pageviews.json")
     pageviews = json.load(open(pv_path)) if os.path.exists(pv_path) else {}
     print(len(pageviews), "pageview entries", file=sys.stderr)
@@ -245,15 +289,17 @@ def main():
     for p in players.values():
         if "display" not in p or not p["seasons"]:
             continue
-        rec = None
-        for pfr in p["pfr"]:
-            rec = wd_by_pfr.get(pfr) or rec
-        if not rec:
-            for dob in p["dob"]:
-                cands = wd_by_name_dob.get((norm(p["display"]), dob))
-                if cands and len(cands) == 1:
-                    rec = cands[0]
-        title, sl = rec if rec else (None, 0)
+        rec = match(p)
+        title, sl, qid = rec if rec else (None, 0, None)
+        alts = set(n for n in p["names"] if n != p["display"])
+        names_sq = {sq(n) for n in p["names"]}
+        for n in names_sq:
+            alts.update(curated.get(n, ()))
+        if rec:
+            for a in [title_name(title)] + sorted(wd_alias.get(qid, ())):
+                a = clean_alias(a)
+                if a and sq(a) != sq(p["display"]):
+                    alts.add(a)
         if rec:
             matched += 1
         pv = views_for(title, sl) if title else 0
@@ -267,7 +313,7 @@ def main():
             fame *= {1: 0.6, 2: 0.75, 3: 0.88}.get(len(seasons), 1.0)
         out.append({
             "n": p["display"],
-            "alt": sorted(n for n in p["names"] if n != p["display"]),
+            "alt": sorted(alts),
             "f": round(fame, 3),
             "pos": p["pos"].most_common(1)[0][0] if p["pos"] else "",
             "t": sorted(p["teams"]),
