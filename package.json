@@ -1,0 +1,8 @@
+{
+  "name": "deep-ball",
+  "private": true,
+  "description": "Daily NFL trivia with pre-scored answers.",
+  "scripts": {
+    "test": "node --test test/engine.test.js"
+  }
+}

@@ -1,0 +1,315 @@
+#!/usr/bin/env python3
+"""Build js/players-data.js from public sources.
+
+Sources (cached in .cache/, which is gitignored):
+  - nflverse season rosters 1920-2025  (who played where, position, college, birth date)
+  - nflverse players.csv               (IDs and draft info for 1970+)
+  - Wikidata                           (Pro Football Reference ID -> English Wikipedia article)
+  - Wikipedia pageviews                (fetched separately by tools/fetch_pageviews.py)
+
+Fame = how likely a fan is to come up with a player. It blends recent English Wikipedia
+pageviews with the number of Wikipedia language editions covering the player, so a
+1960s legend still outranks a current backup. Players with no article have fame 0.
+
+Usage: python3 tools/build_data.py
+"""
+import csv
+import glob
+import json
+import math
+import os
+import re
+import sys
+import unicodedata
+import urllib.parse
+import urllib.request
+from collections import Counter, defaultdict
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+CACHE = os.path.join(ROOT, ".cache")
+OUT = os.path.join(ROOT, "js", "players-data.js")
+UA = "DeepBallTriviaBuild/0.1 (static data build)"
+FIRST_SEASON, LAST_SEASON = 1920, 2025
+
+
+def download(url, path):
+    if os.path.exists(path):
+        return
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    print("download", url, file=sys.stderr)
+    req = urllib.request.Request(url, headers={"User-Agent": UA})
+    with urllib.request.urlopen(req, timeout=120) as r, open(path + ".tmp", "wb") as f:
+        f.write(r.read())
+    os.replace(path + ".tmp", path)
+
+
+def fetch_sources():
+    rel = "https://github.com/nflverse/nflverse-data/releases/download"
+    for y in range(FIRST_SEASON, LAST_SEASON + 1):
+        download(f"{rel}/rosters/roster_{y}.csv", os.path.join(CACHE, "rosters", f"roster_{y}.csv"))
+    download(f"{rel}/players/players.csv", os.path.join(CACHE, "players.csv"))
+    wd = os.path.join(CACHE, "wikidata.csv")
+    if not os.path.exists(wd):
+        q = ("SELECT ?item ?pfr ?title ?dob ?sl WHERE { ?item wdt:P3561 ?pfr . "
+             "?art schema:about ?item ; schema:isPartOf <https://en.wikipedia.org/> ; schema:name ?title . "
+             "OPTIONAL { ?item wdt:P569 ?dob } ?item wikibase:sitelinks ?sl }")
+        data = urllib.parse.urlencode({"query": q}).encode()
+        req = urllib.request.Request("https://query.wikidata.org/sparql", data=data,
+                                     headers={"User-Agent": UA, "Accept": "text/csv"})
+        with urllib.request.urlopen(req, timeout=300) as r, open(wd, "wb") as f:
+            f.write(r.read())
+
+
+# ---------------------------------------------------------------- franchises
+
+# Current franchise for a (roster code, season). Defunct teams map to None.
+def franchise(code, s):
+    simple = {
+        "ATL": "ATL", "CAR": "CAR", "DEN": "DEN", "GB": "GB", "JAX": "JAX", "NO": "NO", "NYJ": "NYJ",
+        "NYT": "NYJ", "PHI": "PHI", "PIT": "PIT", "SEA": "SEA", "SF": "SF", "TB": "TB",
+        "PHO": "ARI", "ARI": "ARI", "ARZ": "ARI", "CHC": "ARI", "RAM": "LAR", "SL": "LAR",
+        "SD": "LAC", "LAC": "LAC", "TEX": "KC", "OAK": "LV", "RAI": "LV", "LV": "LV", "IND": "IND",
+        "BLT": "BAL", "HST": "HOU", "TEN": "TEN", "CLV": "CLE", "NE": "NE", "DEC": "CHI",
+        "CHS": "CHI", "CHB": "CHI", "CHI": "CHI", "POR": "DET", "NYG": "NYG", "NY": "NYG",
+    }
+    if code in simple:
+        return simple[code]
+    rules = {
+        "STL": [(1960, 1987, "ARI"), (1995, 2001, "LAR")],
+        "LA": [(1995, 2100, "LAR")],
+        "CLE": [(1937, 1945, "LAR"), (1946, 2100, "CLE")],
+        "KC": [(1963, 2100, "KC")],
+        "BAL": [(1953, 1983, "IND"), (1996, 2100, "BAL")],
+        "HOU": [(1960, 1996, "TEN"), (2002, 2100, "HOU")],
+        "BOS": [(1932, 1936, "WAS"), (1960, 2100, "NE")],
+        "WAS": [(1937, 2100, "WAS")],
+        "DET": [(1934, 2100, "DET")],
+        "MIN": [(1961, 2100, "MIN")],
+        "CIN": [(1968, 2100, "CIN")],
+        "MIA": [(1966, 2100, "MIA")],
+        "BUF": [(1960, 2100, "BUF")],
+        "DAL": [(1960, 2100, "DAL")],
+    }
+    for lo, hi, f in rules.get(code, []):
+        if lo <= s <= hi:
+            return f
+    return None
+
+
+FRANCHISES = ["ARI", "ATL", "BAL", "BUF", "CAR", "CHI", "CIN", "CLE", "DAL", "DEN", "DET", "GB", "HOU", "IND",
+              "JAX", "KC", "LV", "LAC", "LAR", "MIA", "MIN", "NE", "NO", "NYG", "NYJ", "PHI", "PIT", "SF", "SEA",
+              "TB", "TEN", "WAS"]
+
+POS = {
+    "QB": "Q", "RB": "R", "FB": "R", "WR": "W", "TE": "T",
+    "OL": "O", "T": "O", "G": "O", "C": "O",
+    "DL": "D", "DE": "D", "DT": "D", "NT": "D",
+    "LB": "L", "OLB": "L", "MLB": "L", "ILB": "L",
+    "DB": "B", "CB": "B", "SS": "B", "FS": "B", "S": "B",
+    "K": "K", "P": "P", "LS": "S",
+}
+
+
+def norm(s):
+    s = unicodedata.normalize("NFD", s or "")
+    s = "".join(c for c in s if unicodedata.category(c) != "Mn").lower()
+    s = re.sub(r"['’`.]", "", s)
+    s = re.sub(r"[^a-z0-9]+", " ", s).strip()
+    s = re.sub(r" (jr|sr|ii|iii|iv)$", "", s)
+    return s
+
+
+class DSU:
+    def __init__(self):
+        self.p = {}
+
+    def find(self, x):
+        self.p.setdefault(x, x)
+        while self.p[x] != x:
+            self.p[x] = self.p[self.p[x]]
+            x = self.p[x]
+        return x
+
+    def union(self, a, b):
+        ra, rb = self.find(a), self.find(b)
+        if ra != rb:
+            self.p[rb] = ra
+
+
+def main():
+    fetch_sources()
+
+    rows = []
+    for f in sorted(glob.glob(os.path.join(CACHE, "rosters", "roster_*.csv"))):
+        with open(f, newline="") as fh:
+            rows.extend(csv.DictReader(fh))
+    print(len(rows), "roster rows", file=sys.stderr)
+
+    # Identity: link rows that share a GSIS id, a PFR id, or name + birth date.
+    dsu = DSU()
+    row_key = []
+    for i, r in enumerate(rows):
+        name = norm(r["full_name"])
+        keys = []
+        if r["gsis_id"]:
+            keys.append("g:" + r["gsis_id"])
+        if r["pfr_id"]:
+            keys.append("p:" + r["pfr_id"])
+        if r["birth_date"] and name:
+            keys.append(f"n:{name}|{r['birth_date']}")
+        if not keys:
+            keys.append(f"x:{name}|{r['college']}")
+        for k in keys[1:]:
+            dsu.union(keys[0], k)
+        row_key.append(keys[0])
+
+    players = defaultdict(lambda: {"names": Counter(), "last_name_season": 0, "pos": Counter(), "teams": set(),
+                                   "seasons": set(), "college": Counter(), "gsis": set(), "pfr": set(), "dob": set()})
+    for r, k in zip(rows, row_key):
+        p = players[dsu.find(k)]
+        s = int(r["season"])
+        if not r["full_name"]:
+            continue
+        if s >= p["last_name_season"]:
+            p["last_name_season"] = s
+            p["display"] = r["full_name"].strip()
+        p["names"][r["full_name"].strip()] += 1
+        if r["position"] in POS:
+            p["pos"][POS[r["position"]]] += 1
+        fr = franchise(r["team"], s)
+        if fr:
+            p["teams"].add(fr)
+        p["seasons"].add(s)
+        if r["college"]:
+            p["college"][r["college"].strip()] += 1
+        if r["gsis_id"]:
+            p["gsis"].add(r["gsis_id"])
+        if r["pfr_id"]:
+            p["pfr"].add(r["pfr_id"])
+        if r["birth_date"]:
+            p["dob"].add(r["birth_date"])
+
+    # Fill PFR ids and draft info from players.csv.
+    by_gsis = {}
+    with open(os.path.join(CACHE, "players.csv"), newline="") as fh:
+        for r in csv.DictReader(fh):
+            by_gsis[r["gsis_id"]] = r
+    for p in players.values():
+        for g in p["gsis"]:
+            r = by_gsis.get(g)
+            if r:
+                if r["pfr_id"]:
+                    p["pfr"].add(r["pfr_id"])
+                if r["birth_date"]:
+                    p["dob"].add(r["birth_date"])
+                if r["draft_round"]:
+                    p["draft_round"] = int(float(r["draft_round"]))
+                if r["college_name"] and not p["college"]:
+                    p["college"][r["college_name"]] += 1
+
+    # Wikipedia match: PFR id first, then name + birth date.
+    wd_by_pfr, wd_by_name_dob = {}, defaultdict(list)
+    with open(os.path.join(CACHE, "wikidata.csv"), newline="") as fh:
+        for r in csv.DictReader(fh):
+            pfr = r["pfr"].split("/")[-1]
+            sl = int(r["sl"] or 0)
+            rec = (r["title"], sl)
+            wd_by_pfr[pfr] = rec
+            if r["dob"]:
+                title_name = norm(re.sub(r"\s*\(.*\)$", "", r["title"]))
+                wd_by_name_dob[(title_name, r["dob"][:10])].append(rec)
+    pv_path = os.path.join(CACHE, "pageviews.json")
+    pageviews = json.load(open(pv_path)) if os.path.exists(pv_path) else {}
+    print(len(pageviews), "pageview entries", file=sys.stderr)
+
+    # Titles not fetched yet get the median pageviews of fetched titles with the same sitelink count.
+    sl_of = {}
+    for rec in wd_by_pfr.values():
+        sl_of[rec[0]] = rec[1]
+    buckets = defaultdict(list)
+    for title, views in pageviews.items():
+        if title in sl_of:
+            buckets[min(sl_of[title], 30)].append(views)
+    median = {k: sorted(v)[len(v) // 2] for k, v in buckets.items() if len(v) >= 5}
+
+    def views_for(title, sl):
+        if title in pageviews:
+            return pageviews[title]
+        k = min(sl, 30)
+        while k > 0 and k not in median:
+            k -= 1
+        return median.get(k, 0)
+
+    out = []
+    matched = 0
+    for p in players.values():
+        if "display" not in p or not p["seasons"]:
+            continue
+        rec = None
+        for pfr in p["pfr"]:
+            rec = wd_by_pfr.get(pfr) or rec
+        if not rec:
+            for dob in p["dob"]:
+                cands = wd_by_name_dob.get((norm(p["display"]), dob))
+                if cands and len(cands) == 1:
+                    rec = cands[0]
+        title, sl = rec if rec else (None, 0)
+        if rec:
+            matched += 1
+        pv = views_for(title, sl) if title else 0
+        # log-blend: 60-day views plus language editions (each edition ~ a durable mark of fame)
+        seasons = sorted(p["seasons"])
+        fame = 0.0
+        if title:
+            fame = math.log10(pv + 1) + 0.9 * math.log10(sl + 1) + 0.1
+            # Fame earned outside football (actors, sprinters, wrestlers) shouldn't make a
+            # one-season player an obvious NFL answer.
+            fame *= {1: 0.6, 2: 0.75, 3: 0.88}.get(len(seasons), 1.0)
+        out.append({
+            "n": p["display"],
+            "alt": sorted(n for n in p["names"] if n != p["display"]),
+            "f": round(fame, 3),
+            "pos": p["pos"].most_common(1)[0][0] if p["pos"] else "",
+            "t": sorted(p["teams"]),
+            "y0": seasons[0], "y1": seasons[-1], "ns": len(seasons),
+            "c": p["college"].most_common(1)[0][0] if p["college"] else "",
+            "dr": p.get("draft_round", 0),
+        })
+    print(len(out), "players,", matched, "matched to Wikipedia", file=sys.stderr)
+
+    out.sort(key=lambda x: (-x["f"], -x["ns"], x["n"]))  # ties: longer careers are easier to recall
+    colleges = [c for c, _ in Counter(x["c"] for x in out if x["c"]).most_common()]
+    cidx = {c: i for i, c in enumerate(colleges)}
+    fidx = {f: i for i, f in enumerate(FRANCHISES)}
+
+    def team_mask(ts):
+        m = 0
+        for t in ts:
+            m |= 1 << fidx[t]
+        return m
+
+    data = {
+        "franchises": FRANCHISES,
+        "colleges": colleges,
+        "name": [x["n"] for x in out],
+        "alt": {i: x["alt"] for i, x in enumerate(out) if x["alt"]},
+        "fame": [int(round(x["f"] * 100)) for x in out],
+        "pos": "".join(x["pos"] or "-" for x in out),
+        "teams": [team_mask(x["t"]) for x in out],
+        "y0": [x["y0"] for x in out],
+        "y1": [x["y1"] for x in out],
+        "ns": [x["ns"] for x in out],
+        "college": [cidx[x["c"]] if x["c"] else -1 for x in out],
+    }
+    js = ("// Generated by tools/build_data.py. Do not edit by hand.\n"
+          "// Sources: nflverse rosters 1920-2025, Wikidata, Wikipedia pageviews.\n"
+          "(function (root) {\n  const PLAYERS = " + json.dumps(data, separators=(",", ":")) + ";\n"
+          "  if (typeof module === \"object\" && module.exports) module.exports = PLAYERS;\n"
+          "  else root.DeepBall = Object.assign(root.DeepBall || {}, { PLAYERS });\n})(this);\n")
+    with open(OUT, "w") as fh:
+        fh.write(js)
+    print("wrote", OUT, f"{len(js) / 1e6:.2f} MB", file=sys.stderr)
+
+
+if __name__ == "__main__":
+    main()

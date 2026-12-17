@@ -1,0 +1,470 @@
+// Pure game logic: player lookup, prompt generation, pre-scoring, calendar, share text.
+// No DOM access, so it runs in Node for tests.
+(function (root) {
+  const isNode = typeof module === "object" && module.exports;
+  const TEAMS = isNode ? require("./teams.js") : root.DeepBall.TEAMS;
+
+  const PLAYS_PER_DAY = 7;
+  const PLAY_SECONDS = 40;
+  const LAUNCH = "2026-12-15"; // puzzle No. 1, Eastern date
+  const TIMEZONE = "America/New_York";
+
+  const TIERS = [
+    null,
+    { tier: 1, name: "Checkdown", yards: 5, emoji: "⬜" },
+    { tier: 2, name: "Short gain", yards: 15, emoji: "🟨" },
+    { tier: 3, name: "Chunk play", yards: 30, emoji: "🟧" },
+    { tier: 4, name: "Explosive", yards: 50, emoji: "🟩" },
+    { tier: 5, name: "Deep ball", yards: 80, emoji: "🏈" },
+  ];
+  const TD_YARDS = 80;
+
+  // Share of a prompt's pool, most famous first, that lands in tiers 1-4. The rest are deep balls.
+  const TIER_CUTS = [0.03, 0.1, 0.25, 0.5];
+  // A household name can't be a deep cut just because the pool is big:
+  // global fame rank below these limits caps the tier.
+  const GLOBAL_CAPS = [
+    [250, 2],
+    [1200, 3],
+    [4000, 4],
+  ];
+
+  const POSITIONS = {
+    Q: "QB", R: "RB", W: "WR", T: "TE", O: "OL", D: "DL", L: "LB", B: "DB", K: "K", P: "P", S: "LS",
+  };
+
+  // ---------------------------------------------------------------- text
+
+  function normalize(s) {
+    return String(s || "")
+      .normalize("NFD")
+      .replace(/[̀-ͯ]/g, "")
+      .toLowerCase()
+      .replace(/&/g, " and ")
+      .replace(/['’`.]/g, "")
+      .replace(/[^a-z0-9]+/g, " ")
+      .trim()
+      .replace(/ (jr|sr|ii|iii|iv)$/, "");
+  }
+
+  const NICKNAMES = [
+    ["michael", "mike", "mikey"], ["christopher", "chris"], ["matthew", "matt"], ["daniel", "dan", "danny"],
+    ["thomas", "tom", "tommy"], ["joseph", "joe", "joey"], ["robert", "rob", "bob", "bobby", "robbie"],
+    ["william", "will", "bill", "billy", "willie", "willy"], ["james", "jim", "jimmy", "jamie"],
+    ["richard", "rick", "ricky", "rich", "richie", "dick"], ["anthony", "tony"], ["edward", "ed", "eddie", "ted", "teddy"],
+    ["steven", "stephen", "steve", "stevie"], ["david", "dave", "davey"], ["andrew", "andy", "drew"],
+    ["benjamin", "ben"], ["samuel", "sam", "sammy"], ["nicholas", "nick"], ["john", "johnny", "jack"],
+    ["jonathan", "jon"], ["kenneth", "ken", "kenny"], ["ronald", "ron", "ronnie"], ["donald", "don", "donnie"],
+    ["gerald", "jerry", "gerry"], ["lawrence", "larry"], ["charles", "charlie", "chuck"], ["gregory", "greg"],
+    ["jeffrey", "jeff"], ["timothy", "tim", "timmy"], ["patrick", "pat"], ["frederick", "fred", "freddie"],
+    ["alexander", "alex"], ["zachary", "zach", "zack", "zac"], ["joshua", "josh"], ["jacob", "jake"],
+    ["nathaniel", "nathan", "nate"], ["raymond", "ray"], ["eugene", "gene"], ["douglas", "doug"],
+    ["phillip", "philip", "phil"], ["terrence", "terrance", "terry"], ["walter", "walt"], ["vincent", "vince"],
+    ["frank", "francis", "frankie"], ["louis", "lou", "louie"], ["peter", "pete"], ["randall", "randy"],
+    ["bradley", "brad"], ["cameron", "cam"], ["mitchell", "mitch"], ["stanley", "stan"], ["dennis", "denny"],
+    ["kristopher", "kris"], ["leonard", "lenny"], ["victor", "vic"], ["calvin", "cal"],
+  ];
+  const CANON_FIRST = new Map();
+  for (const group of NICKNAMES) for (const n of group) CANON_FIRST.set(n, group[0]);
+
+  function tokens(s) {
+    const n = normalize(s);
+    return n ? n.split(" ") : [];
+  }
+  // Lookup key: nickname-folded first name + the rest, no spaces. "Mike Williams" == "Michael Williams".
+  function nameKey(s) {
+    const t = tokens(s);
+    if (t.length > 1 && CANON_FIRST.has(t[0])) t[0] = CANON_FIRST.get(t[0]);
+    return t.join("");
+  }
+
+  // Optimal string alignment distance with an early exit once every cell exceeds `max`.
+  function distance(a, b, max) {
+    if (Math.abs(a.length - b.length) > max) return max + 1;
+    let prev2 = null;
+    let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+    for (let i = 1; i <= a.length; i++) {
+      const cur = [i];
+      let rowMin = i;
+      for (let j = 1; j <= b.length; j++) {
+        const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+        let v = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost);
+        if (prev2 && i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) v = Math.min(v, prev2[j - 2] + 1);
+        cur[j] = v;
+        if (v < rowMin) rowMin = v;
+      }
+      if (rowMin > max) return max + 1;
+      prev2 = prev;
+      prev = cur;
+    }
+    return prev[b.length];
+  }
+  const fuzzBudget = (len) => (len >= 10 ? 2 : len >= 6 ? 1 : 0);
+
+  // ---------------------------------------------------------------- player database
+
+  function createDB(P) {
+    const count = P.name.length;
+    const byKey = new Map();
+    const add = (k, id) => {
+      if (!k) return;
+      let list = byKey.get(k);
+      if (!list) byKey.set(k, (list = []));
+      if (!list.includes(id)) list.push(id);
+    };
+    const norm = new Array(count), last = new Array(count), first = new Array(count), key = new Array(count);
+    for (let id = 0; id < count; id++) {
+      const t = tokens(P.name[id]);
+      norm[id] = t.join(" ");
+      last[id] = t.length > 1 ? t[t.length - 1] : "";
+      first[id] = t.length ? CANON_FIRST.get(t[0]) || t[0] : "";
+      key[id] = nameKey(P.name[id]);
+      add(key[id], id);
+      add(t.join(""), id); // unfolded spelling too, so a typo of "Terry" still lands near "Terry"
+      for (const alt of P.alt[id] || []) {
+        add(nameKey(alt), id);
+        add(tokens(alt).join(""), id);
+      }
+    }
+    // Keys bucketed by length make the typo search cheap.
+    const byLen = new Map();
+    for (const k of byKey.keys()) {
+      if (!byLen.has(k.length)) byLen.set(k.length, []);
+      byLen.get(k.length).push(k);
+    }
+    const nick = (code) => TEAMS[code][0].split(" ").pop();
+    const db = {
+      P,
+      count,
+      byKey,
+      byLen,
+      norm, last, first, key,
+      // Data is sorted by fame, so id doubles as global fame rank.
+      fameRank: (id) => id,
+      teamsOf: (id) => P.franchises.filter((_, b) => (P.teams[id] >> b) & 1),
+      hasTeam: (id, code) => (P.teams[id] >> P.franchises.indexOf(code)) & 1,
+      position: (id) => POSITIONS[P.pos[id]] || "",
+      college: (id) => (P.college[id] >= 0 ? P.colleges[P.college[id]] : ""),
+      years: (id) => (P.y0[id] === P.y1[id] ? `${P.y0[id]}` : `${P.y0[id]}–${P.y1[id]}`),
+      card(id) {
+        const teams = db.teamsOf(id).map(nick);
+        const shown = teams.length > 4 ? `${teams.slice(0, 4).join(", ")} +${teams.length - 4}` : teams.join(", ");
+        return [db.position(id), shown, db.years(id)].filter(Boolean).join(" · ");
+      },
+      teamNick: nick,
+    };
+    return db;
+  }
+
+  // ---------------------------------------------------------------- prompt families
+
+  const PRESIDENTS = ["washington", "adams", "jefferson", "madison", "monroe", "jackson", "harrison", "tyler", "polk",
+    "taylor", "fillmore", "pierce", "buchanan", "lincoln", "johnson", "grant", "hayes", "garfield", "arthur",
+    "cleveland", "mckinley", "roosevelt", "taft", "wilson", "harding", "coolidge", "hoover", "truman",
+    "eisenhower", "kennedy", "nixon", "ford", "carter", "reagan", "bush", "clinton", "obama", "trump", "biden"];
+  const COLORS = ["black", "blue", "brown", "gold", "gray", "grey", "green", "orange", "pink", "purple", "red",
+    "rose", "silver", "tan", "white", "violet", "scarlett", "amber"];
+  const FRANCHISE_NOTES = {
+    ARI: "Chicago, St. Louis and Phoenix Cardinals count.", LAR: "Cleveland and St. Louis Rams count.",
+    LAC: "San Diego Chargers count.", LV: "Oakland and Los Angeles Raiders count.", KC: "Dallas Texans (1960–62) count.",
+    IND: "Baltimore Colts count.", TEN: "Houston Oilers count.", NE: "Boston Patriots count.", NYJ: "New York Titans count.",
+    WAS: "Boston and Washington Redskins count.", DET: "Portsmouth Spartans count.", CHI: "Decatur and Chicago Staleys count.",
+    BAL: "Baltimore Colts do not count; they are the Indianapolis franchise.",
+  };
+  const OCCUPATIONS = ["archer", "baker", "barber", "bishop", "butler", "carpenter", "carter", "chandler", "cook",
+    "cooper", "farmer", "fisher", "fletcher", "fowler", "gardner", "glover", "hunter", "marshall", "mason", "miller",
+    "painter", "parker", "porter", "sawyer", "shepherd", "singer", "smith", "taylor", "thatcher", "turner", "walker",
+    "weaver", "wright", "brewer", "judge", "knight", "dean", "page", "steward", "stewart", "tanner", "potter", "sexton"];
+  const ANIMALS = ["fox", "wolf", "wolfe", "bird", "crow", "lamb", "bull", "hawk", "hawkins", "swan", "drake", "buck",
+    "bass", "pike", "crane", "finch", "hare", "fish", "lyon", "lyons", "bear", "moose", "partridge", "peacock", "sparrow",
+    "wren", "raven", "colt", "steer", "badger", "beaver", "mule", "roach", "salmon", "trout", "herring", "gosling",
+    "duck", "doe", "stagg", "hogg", "hogan", "lion", "tiger", "bobcat", "coyote", "eagle", "falcon", "robin", "jay",
+    "mink", "otter", "seal", "worm", "wolff", "fawn", "hart", "boar", "bunting", "starling", "nightingale", "swift"];
+  const LETTERS = ["Z", "X", "Q", "J", "V", "K", "W", "Y", "B", "F", "P", "G", "U"];
+  const INITIALS = ["A", "B", "C", "D", "J", "K", "M", "R", "S", "T", "L", "G"];
+  const FIRST_NAMES = ["Josh", "Kevin", "Tony", "Eric", "Brian", "Derrick", "Marcus", "Terry", "Larry", "Ray", "Sam",
+    "Ben", "Dan", "Steve", "Chris", "Mike", "Tom", "Joe", "Jerry", "Charles", "Bob", "Jim", "Dave", "Andre", "Darnell",
+    "Travis", "Kyle", "Ryan", "Jason", "Corey", "Antonio", "DeAndre", "Terrell", "Reggie", "Willie", "Fred", "Lamar",
+    "Marcus", "Jamal", "Tyrone", "Curtis", "Byron", "Earl", "Leon", "Troy", "Shawn", "Brandon", "Justin", "Jeff"];
+  const POS_PROMPTS = [
+    ["Q", "quarterback"], ["R", "running back"], ["W", "wide receiver"], ["T", "tight end"], ["L", "linebacker"],
+    ["D", "defensive lineman"], ["B", "defensive back"],
+  ];
+  const DECADES = [1960, 1970, 1980, 1990, 2000, 2010];
+  const popcount = (m) => { let c = 0; while (m) { c += m & 1; m >>>= 1; } return c; };
+  const lastIn = (list) => (db, id) => list.includes(db.last[id]);
+
+  // Prompt catalogs. Each spec is { id, q, note?, test(db, id) }.
+  const CATALOG = {
+    letter: () => LETTERS.map((L) => {
+      const l = L.toLowerCase();
+      return { id: `letter-${l}`, q: `Name an NFL player with the letter ${L} in his name.`, test: (db, id) => db.norm[id].includes(l) };
+    }),
+    team: (db) => db.P.franchises.map((t) => ({
+      id: `team-${t}`, q: `Name anyone who played for the ${db.teamNick(t)}.`, note: FRANCHISE_NOTES[t] || "", test: (db, id) => db.hasTeam(id, t),
+    })),
+    teamMix: (db) => {
+      const out = [];
+      for (const t of db.P.franchises) {
+        for (const [p, label] of POS_PROMPTS.slice(0, 5)) {
+          out.push({ id: `teampos-${t}-${p}`, q: `Name a ${label} who played for the ${db.teamNick(t)}.`, note: FRANCHISE_NOTES[t] || "", teams: [t], test: (db, id) => db.P.pos[id] === p && db.hasTeam(id, t) });
+        }
+      }
+      const fr = db.P.franchises;
+      for (let i = 0; i < fr.length; i++) for (let j = i + 1; j < fr.length; j++) {
+        const a = fr[i], b = fr[j];
+        out.push({ id: `pair-${a}-${b}`, q: `Name a player who played for both the ${db.teamNick(a)} and the ${db.teamNick(b)}.`, teams: [a, b], test: (db, id) => db.hasTeam(id, a) && db.hasTeam(id, b) });
+      }
+      return out;
+    },
+    people: (db) => [
+      ...[...new Set(FIRST_NAMES)].map((f) => {
+        const canon = CANON_FIRST.get(f.toLowerCase()) || f.toLowerCase();
+        const group = NICKNAMES.find((g) => g[0] === canon);
+        const note = group ? `Any form counts: ${group.map((g) => g[0].toUpperCase() + g.slice(1)).join(", ")}.` : "";
+        return { id: `named-${canon}`, q: `Name an NFL player named ${f}.`, note, test: (db, id) => db.first[id] === canon };
+      }),
+      ...db.P.colleges.slice(0, 40).map((c) => ({
+        id: `college-${normalize(c).replace(/ /g, "-")}`, q: `Name an NFL player who went to ${c}.`, note: "College data covers most players since the 1970s.", test: (db, id) => db.college(id) === c,
+      })),
+    ],
+    era: () => DECADES.flatMap((d) => POS_PROMPTS.map(([p, label]) => ({
+      id: `decade-${d}-${p}`, q: `Name a ${label} who played in the ${d}s.`, test: (db, id) => db.P.pos[id] === p && db.P.y0[id] <= d + 9 && db.P.y1[id] >= d,
+    }))),
+    quirk: () => [
+      { id: "presidents", q: "Name an NFL player who shares a last name with a U.S. president.", test: (db, id) => PRESIDENTS.includes(db.last[id]) || db.norm[id].endsWith(" van buren") },
+      { id: "colors", q: "Name an NFL player whose last name is a color.", note: "Black, Blue, Brown, Gold, Gray, Green, Orange, Red, Silver, White and the like.", test: lastIn(COLORS) },
+      { id: "occupations", q: "Name an NFL player whose last name is a job.", note: "Baker, Butler, Carpenter, Cooper, Fisher, Hunter, Mason, Miller, Smith, Taylor, Walker and the like.", test: lastIn(OCCUPATIONS) },
+      { id: "animals", q: "Name an NFL player whose last name is an animal.", note: "Fox, Lamb, Hawk, Bird, Crow, Bass, Buck, Bull and the like.", test: lastIn(ANIMALS) },
+      { id: "initials", q: "Name an NFL player whose first and last names start with the same letter.", note: "Like Brandon Bolden.", test: (db, id) => db.last[id] !== "" && db.norm[id][0] === db.last[id][0] },
+      ...INITIALS.map((L) => ({ id: `initials-${L}`, q: `Name an NFL player with the initials ${L}.${L}.`, test: (db, id) => db.last[id] !== "" && db.norm[id][0] === L.toLowerCase() && db.last[id][0] === L.toLowerCase() })),
+      { id: "mc", q: "Name an NFL player whose last name starts with Mc.", test: (db, id) => db.last[id].startsWith("mc") },
+      { id: "short", q: "Name an NFL player whose last name has three letters or fewer.", test: (db, id) => db.last[id].length > 0 && db.last[id].length <= 3 },
+      { id: "long", q: "Name an NFL player whose last name has 11 or more letters.", test: (db, id) => db.last[id].length >= 11 },
+      { id: "hyphen", q: "Name an NFL player with a hyphen in his name.", test: (db, id) => db.P.name[id].includes("-") },
+      { id: "suffix", q: "Name an NFL player who goes by Jr., II, III or IV.", test: (db, id) => /,?\s(jr\.?|ii|iii|iv)$/i.test(db.P.name[id]) },
+      { id: "journeyman", q: "Name a player who played for 6 or more NFL franchises.", test: (db, id) => popcount(db.P.teams[id]) >= 6 },
+      { id: "longevity", q: "Name a player who appeared on NFL rosters in 15 or more seasons.", test: (db, id) => db.P.ns[id] >= 15 },
+      { id: "specialists", q: "Name an NFL kicker or punter.", test: (db, id) => db.P.pos[id] === "K" || db.P.pos[id] === "P" },
+      { id: "one-season", q: "Name a player whose whole NFL career was one season.", test: (db, id) => db.P.ns[id] === 1 },
+    ],
+  };
+  // Daily lineup. Rotating categories walk a fixed shuffle of their catalog, so a prompt
+  // returns only after the whole catalog has been used. Drawn categories pick at random.
+  const LINEUP = [
+    { cat: "letter", rotate: 1 },
+    { cat: "team", rotate: 1 },
+    { cat: "quirk", rotate: 2 },
+    { cat: "teamMix" },
+    { cat: "people" },
+    { cat: "era" },
+  ];
+  const MIN_POOL = 30;
+
+  // ---------------------------------------------------------------- seeded random
+
+  function rng(seed) {
+    let a = seed >>> 0;
+    const next = () => {
+      a = (a + 0x6d2b79f5) >>> 0;
+      let t = a;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    const r = {
+      next,
+      int: (n) => Math.floor(next() * n),
+      pick: (arr) => arr[r.int(arr.length)],
+      sample(arr, k = arr.length) {
+        const copy = arr.slice();
+        for (let i = copy.length - 1; i > 0; i--) {
+          const j = r.int(i + 1);
+          [copy[i], copy[j]] = [copy[j], copy[i]];
+        }
+        return copy.slice(0, k);
+      },
+    };
+    return r;
+  }
+
+  // ---------------------------------------------------------------- pools and scoring
+
+  function tierFor(rank, size, globalRank, fame) {
+    if (fame === 0) return 5; // no Wikipedia article anywhere: a true deep cut
+    let tier = 5;
+    for (let i = 0; i < TIER_CUTS.length; i++) {
+      if (rank < Math.max(i + 1, Math.round(TIER_CUTS[i] * size))) {
+        tier = i + 1;
+        break;
+      }
+    }
+    for (const [limit, cap] of GLOBAL_CAPS) if (globalRank < limit) return Math.min(tier, cap);
+    return tier;
+  }
+
+  // A prompt's answers are names, not player records: when several players share a name,
+  // the name scores as its most famous holder who fits.
+  function buildPrompt(db, spec) {
+    const valid = new Set();
+    const answers = [];
+    const byKey = new Map();
+    for (let id = 0; id < db.count; id++) {
+      if (!spec.test(db, id)) continue;
+      valid.add(id);
+      if (!byKey.has(db.key[id])) {
+        byKey.set(db.key[id], answers.length);
+        answers.push({ id, rank: answers.length + 1 }); // ids ascend = fame descends
+      }
+    }
+    let prev = null;
+    for (const a of answers) {
+      const fame = db.P.fame[a.id];
+      // Equal fame always shares a tier.
+      a.tier = prev && prev.fame === fame ? prev.tier : tierFor(a.rank - 1, answers.length, db.fameRank(a.id), fame);
+      a.fame = fame;
+      prev = a;
+    }
+    const counts = [0, 0, 0, 0, 0, 0];
+    for (const a of answers) counts[a.tier]++;
+    return { ...spec, valid, answers, byKey, counts, size: answers.length };
+  }
+
+  const catalogCache = new WeakMap();
+  function catalog(db, cat) {
+    if (!catalogCache.has(db)) catalogCache.set(db, {});
+    const c = catalogCache.get(db);
+    if (!c[cat]) c[cat] = rng(0x51ed270b ^ cat.length * 7919).sample(CATALOG[cat](db), Infinity);
+    return c[cat];
+  }
+  const usable = (p) => p.size >= MIN_POOL && p.counts[5] >= 5;
+
+  function puzzleFor(db, n) {
+    const r = rng(0x9e3779b1 ^ Math.imul(n, 2654435761));
+    const out = [];
+    const teamsUsed = new Set();
+    const take = (spec) => {
+      const prompt = buildPrompt(db, spec);
+      if (!usable(prompt)) return false;
+      out.push(prompt);
+      for (const t of spec.teams || [spec.id.startsWith("team-") ? spec.id.slice(5) : null]) if (t) teamsUsed.add(t);
+      return true;
+    };
+    for (const { cat, rotate } of LINEUP) {
+      const list = catalog(db, cat);
+      if (rotate) {
+        let picked = 0;
+        for (let k = 0; picked < rotate && k < list.length; k++) {
+          if (take(list[(((n * rotate + k) % list.length) + list.length) % list.length])) picked++;
+        }
+      } else {
+        for (let attempt = 0; attempt < 20; attempt++) {
+          const spec = r.pick(list);
+          if ((spec.teams || []).some((t) => teamsUsed.has(t))) continue;
+          if (take(spec)) break;
+        }
+      }
+    }
+    return r.sample(out, out.length);
+  }
+
+  // Score of a valid player on a prompt.
+  function scoreOf(db, prompt, id) {
+    const a = prompt.answers[prompt.byKey.get(db.key[id])];
+    const t = TIERS[a.tier];
+    return { id: a.id, tier: t.tier, tierName: t.name, yards: t.yards, rank: a.rank, of: prompt.size };
+  }
+
+  // Judge a guess. Returns one of:
+  //   { kind: "empty" } | { kind: "oneword" }
+  //   { kind: "hit", score, readAs? }        readAs set when a typo was corrected
+  //   { kind: "nofit", ids }                 real player(s), none fit this prompt
+  //   { kind: "unknown", suggestions }       no player by that name; suggestions are close spellings
+  function judge(db, prompt, input) {
+    const t = tokens(input);
+    if (!t.length) return { kind: "empty" };
+    if (t.length === 1) return { kind: "oneword" };
+    const k = nameKey(input);
+
+    const resolve = (ids, readAs) => {
+      const valid = ids.filter((id) => prompt.valid.has(id));
+      if (!valid.length) return { kind: "nofit", ids, readAs };
+      // Several players share the name: count the most famous one that fits.
+      return { kind: "hit", score: scoreOf(db, prompt, Math.min(...valid)), readAs, sharedName: ids.length > 1 };
+    };
+
+    if (db.byKey.has(k)) return resolve(db.byKey.get(k));
+
+    // Typo search over every known name.
+    const budget = fuzzBudget(k.length);
+    const found = [];
+    for (let len = k.length - budget; len <= k.length + budget; len++) {
+      for (const cand of db.byLen.get(len) || []) {
+        const d = distance(k, cand, budget);
+        if (d <= budget) found.push({ cand, d, best: Math.min(...db.byKey.get(cand)) });
+      }
+    }
+    found.sort((a, b) => a.d - b.d || a.best - b.best);
+    if (found.length && found[0].d === 1 && (found.length === 1 || found[1].d > 1)) {
+      const ids = db.byKey.get(found[0].cand);
+      return resolve(ids, db.P.name[Math.min(...ids)]);
+    }
+    const suggestions = [...new Set(found.slice(0, 4).map((f) => db.P.name[f.best]))].slice(0, 3);
+    return { kind: "unknown", suggestions };
+  }
+
+  // Examples for the post-play board: the most famous names in each tier.
+  function boardOf(db, prompt, perTier = 5) {
+    const tiers = [];
+    for (let t = 5; t >= 1; t--) {
+      const ids = prompt.answers.filter((a) => a.tier === t).map((a) => a.id);
+      tiers.push({ ...TIERS[t], total: ids.length, examples: ids.slice(0, perTier) });
+    }
+    return tiers;
+  }
+
+  // ---------------------------------------------------------------- calendar
+
+  function easternDate(now = new Date()) {
+    return new Intl.DateTimeFormat("en-CA", { timeZone: TIMEZONE, year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
+  }
+  function puzzleNumber(now = new Date()) {
+    return Math.round((Date.parse(easternDate(now)) - Date.parse(LAUNCH)) / 864e5) + 1;
+  }
+  function dateForPuzzle(n) {
+    return new Date(Date.parse(LAUNCH) + (n - 1) * 864e5 + 12 * 3600e3);
+  }
+  function secondsToMidnightEastern(now = new Date()) {
+    const parts = new Intl.DateTimeFormat("en-US", { timeZone: TIMEZONE, hour: "numeric", minute: "numeric", second: "numeric", hourCycle: "h23" }).formatToParts(now);
+    const get = (t) => Number(parts.find((p) => p.type === t)?.value ?? 0);
+    return Math.max(0, 86400 - (get("hour") * 3600 + get("minute") * 60 + get("second")));
+  }
+
+  // ---------------------------------------------------------------- results
+
+  function summarize(plays) {
+    return {
+      total: plays.reduce((s, p) => s + (p.yards || 0), 0),
+      touchdowns: plays.filter((p) => p.yards >= TD_YARDS).length,
+      max: PLAYS_PER_DAY * TD_YARDS,
+    };
+  }
+  function playEmoji(play) {
+    if (!play.yards) return "⬛";
+    return TIERS.find((t) => t && t.yards === play.yards)?.emoji || "⬜";
+  }
+  function shareText(n, plays, url) {
+    const s = summarize(plays);
+    const lines = [`Deep Ball No. ${n}`, `${s.total} yds · ${s.touchdowns} TD`, plays.map(playEmoji).join("")];
+    if (url) lines.push(url);
+    return lines.join("\n");
+  }
+
+  const api = {
+    PLAYS_PER_DAY, PLAY_SECONDS, LAUNCH, TIERS, TD_YARDS, CATALOG,
+    normalize, nameKey, distance, createDB, buildPrompt, puzzleFor, judge, scoreOf, boardOf, rng,
+    easternDate, puzzleNumber, dateForPuzzle, secondsToMidnightEastern, summarize, playEmoji, shareText,
+  };
+  if (isNode) module.exports = api;
+  else root.DeepBall = Object.assign(root.DeepBall || {}, api);
+})(this);

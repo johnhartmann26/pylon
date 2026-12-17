@@ -1,0 +1,126 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const E = require("../js/engine.js");
+const P = require("../js/players-data.js");
+
+const db = E.createDB(P);
+const spec = (cat, id) => E.CATALOG[cat](db).find((s) => s.id === id);
+const prompt = (cat, id) => E.buildPrompt(db, spec(cat, id));
+const steelers = prompt("team", "team-PIT");
+const ravens = prompt("team", "team-BAL");
+const letterZ = prompt("letter", "letter-z");
+
+test("data covers every era", () => {
+  for (const name of ["Jim Brown", "Johnny Unitas", "Joe Montana", "Tom Brady", "Brandon Bolden", "Jaxson Dart"]) {
+    assert.ok(db.byKey.has(E.nameKey(name)), `${name} missing`);
+  }
+  assert.ok(P.name.length > 30000);
+});
+
+test("franchise history follows the team, not the city", () => {
+  const id = (name) => db.byKey.get(E.nameKey(name))[0];
+  assert.deepEqual(db.teamsOf(id("Johnny Unitas")), ["IND", "LAC"]);
+  assert.deepEqual(db.teamsOf(id("Warren Moon")).sort(), ["KC", "MIN", "SEA", "TEN"]);
+  assert.ok(db.hasTeam(id("Ray Lewis"), "BAL"));
+});
+
+test("a fitting player is a hit with a pre-set score", () => {
+  const r = E.judge(db, steelers, "Terry Bradshaw");
+  assert.equal(r.kind, "hit");
+  assert.equal(r.score.tier, 1);
+  const again = E.judge(db, steelers, "terry bradshaw");
+  assert.deepEqual(again.score, r.score);
+});
+
+test("misses say whether the player is real", () => {
+  const nofit = E.judge(db, ravens, "Terry Bradshaw");
+  assert.equal(nofit.kind, "nofit");
+  assert.equal(P.name[nofit.ids[0]], "Terry Bradshaw");
+
+  const unknown = E.judge(db, ravens, "Zxqv Plorbington");
+  assert.equal(unknown.kind, "unknown");
+  assert.deepEqual(unknown.suggestions, []);
+
+  assert.equal(E.judge(db, ravens, "Bradshaw").kind, "oneword");
+  assert.equal(E.judge(db, ravens, "  ").kind, "empty");
+});
+
+test("one-letter typos are corrected, bigger ones get suggestions", () => {
+  const fixed = E.judge(db, steelers, "Terry Bradshw");
+  assert.equal(fixed.kind, "hit");
+  assert.equal(fixed.readAs, "Terry Bradshaw");
+
+  const far = E.judge(db, steelers, "Tery Bradshw");
+  assert.equal(far.kind, "unknown");
+  assert.ok(far.suggestions.includes("Terry Bradshaw"), far.suggestions.join(", "));
+});
+
+test("nicknames fold to the same player", () => {
+  const a = E.judge(db, ravens, "Ray Lewis");
+  const b = E.judge(db, ravens, "Raymond Lewis");
+  assert.equal(a.kind, "hit");
+  assert.equal(b.kind, "hit");
+  assert.equal(a.score.id, b.score.id);
+});
+
+test("a shared name scores as its best-known holder who fits", () => {
+  const key = E.nameKey("Mike Williams");
+  const holders = db.byKey.get(key);
+  assert.ok(holders.length > 1);
+  const r = E.judge(db, letterZ, "Mike Williams");
+  assert.equal(r.kind, "nofit"); // no Z
+  const team = prompt("team", "team-LAC");
+  const hit = E.judge(db, team, "Mike Williams");
+  assert.equal(hit.kind, "hit");
+  assert.equal(hit.sharedName, true);
+  const fitting = holders.filter((id) => db.hasTeam(id, "LAC"));
+  assert.equal(hit.score.id, Math.min(...fitting));
+});
+
+test("tiers run from famous to obscure and stay monotonic", () => {
+  for (const p of [steelers, letterZ, prompt("quirk", "animals")]) {
+    let prevTier = 1;
+    for (const a of p.answers) {
+      assert.ok(a.tier >= prevTier || a.fame === 0, `${p.id}: ${P.name[a.id]} breaks tier order`);
+      if (a.fame > 0) prevTier = a.tier;
+    }
+    assert.ok(p.counts[1] > 0 && p.counts[5] > 0);
+  }
+  // A household name never scores as a deep cut, however big the pool.
+  const r = E.judge(db, letterZ, "Zach Ertz");
+  assert.ok(r.score.tier <= 3, `Zach Ertz scored tier ${r.score.tier}`);
+});
+
+test("every catalog prompt has a usable pool", () => {
+  for (const cat of ["letter", "team", "quirk", "era"]) {
+    for (const s of E.CATALOG[cat](db)) {
+      const p = E.buildPrompt(db, s);
+      assert.ok(p.size >= 30 && p.counts[5] >= 5, `${s.id}: pool ${p.size}, deep ${p.counts[5]}`);
+    }
+  }
+});
+
+test("daily puzzles are deterministic, full and varied", () => {
+  const a = E.puzzleFor(db, 12).map((p) => p.id);
+  const b = E.puzzleFor(db, 12).map((p) => p.id);
+  assert.deepEqual(a, b);
+  for (let n = 1; n <= 60; n++) {
+    const ids = E.puzzleFor(db, n).map((p) => p.id);
+    assert.equal(ids.length, E.PLAYS_PER_DAY, `day ${n}`);
+    assert.equal(new Set(ids).size, ids.length, `day ${n} repeats a prompt`);
+  }
+  // Rotating categories don't repeat on consecutive days.
+  const quirks = (n) => E.puzzleFor(db, n).filter((p) => !/^(team|letter|teampos|pair|named|college|decade)/.test(p.id)).map((p) => p.id);
+  for (let n = 1; n < 30; n++) for (const q of quirks(n)) assert.ok(!quirks(n + 1).includes(q), `${q} on days ${n} and ${n + 1}`);
+});
+
+test("calendar", () => {
+  assert.equal(E.puzzleNumber(new Date("2026-12-15T17:00:00Z")), 1);
+  assert.equal(E.puzzleNumber(new Date("2026-12-17T04:30:00Z")), 2);
+  assert.equal(E.puzzleNumber(new Date("2026-12-17T05:30:00Z")), 3);
+});
+
+test("share text", () => {
+  const plays = [{ yards: 80 }, { yards: 5 }, { yards: 0 }, { yards: 50 }, { yards: 15 }, { yards: 30 }, { yards: 80 }];
+  assert.equal(E.shareText(3, plays, "https://x.test/?n=3"), "Deep Ball No. 3\n260 yds · 2 TD\n🏈⬜⬛🟩🟨🟧🏈\nhttps://x.test/?n=3");
+});

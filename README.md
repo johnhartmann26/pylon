@@ -1,5 +1,44 @@
 <img src="assets/icon.svg" width="64" height="64" alt="">
 
-# pylon
+# Deep Ball
 
-Created in [T3 Code](https://t3.codes).
+Daily NFL trivia. Seven open-ended prompts ("Name an NFL player whose last name is an animal", "Name anyone who played for the Bengals"), most with hundreds of right answers. Obscure answers go farther.
+
+Every player is **scored before kickoff** by how well known he is, so your yardage is instant, the same for everyone, and never changes after you play.
+
+| Tier | Share of the prompt's answers, most famous first | Yards |
+| --- | --- | --- |
+| Checkdown | top 3% | 5 |
+| Short gain | next 7% | 15 |
+| Chunk play | next 15% | 30 |
+| Explosive | next 25% | 50 |
+| Deep ball | bottom 50%, or no Wikipedia article | 80 (touchdown) |
+
+A global cap keeps household names out of the top tiers in huge pools (top 250 players max out at Short gain, top 1,200 at Chunk play, top 4,000 at Explosive). When several players share a name, the name scores as its best-known holder who fits.
+
+A miss always says why: **Real player, doesn't fit** (with his position, teams and years) or **Not found** (with spelling suggestions). One-letter typos are corrected automatically; common nicknames fold together (Mike = Michael, Bill = William).
+
+## Run
+
+Open `index.html` in a browser. No build step, no server.
+
+```sh
+npm test                          # engine + data checks
+python3 tools/fetch_pageviews.py  # slow; Wikipedia rate-limits, resumable
+python3 tools/build_data.py       # rebuilds js/players-data.js from .cache/
+```
+
+## How fame is measured
+
+`tools/build_data.py` merges every nflverse season roster from 1920 to 2025 into one record per player (32,585 players), maps old team codes to today's franchises (Houston Oilers count for the Titans), and links each player to English Wikipedia through Wikidata's Pro Football Reference ID. Fame blends 60-day Wikipedia pageviews with the number of language editions covering the player, then discounts players with one to three seasons, so a sprinter or actor with a cup of coffee in the league stays a deep cut. Titles whose pageviews haven't been fetched get the median for their edition count.
+
+## Files
+
+- `js/engine.js`: name lookup, prompt catalogs, the daily lineup, tiering, calendar, share text.
+- `js/players-data.js`: generated player table (names, fame, position, franchises, seasons, college).
+- `js/app.js`: the UI. Progress is saved per puzzle in `localStorage`.
+- `tools/`: the data pipeline.
+
+## Prompts
+
+`CATALOG` in `engine.js` holds the prompt families. Each day draws one letter prompt, one team, two quirks (presidents, colors, jobs, animals, matching initials, Mc, short and long surnames, hyphens, Jr./III, journeymen, 15-season careers, kickers and punters, one-season careers), plus one each from team mixes (position on a team, or two teams), people (first names, colleges) and position by decade. Rotating categories walk a fixed shuffle, so a prompt returns only after the rest of its category has been used. Puzzle No. 1 is `LAUNCH` (2026-12-15).
