@@ -5,7 +5,7 @@
   const TEAMS = isNode ? require("./teams.js") : root.DeepBall.TEAMS;
 
   const PLAYS_PER_DAY = 7;
-  const PLAY_SECONDS = 40;
+  const PLAY_SECONDS = 25;
   const LAUNCH = "2026-12-15"; // puzzle No. 1, Eastern date
   const TIMEZONE = "America/New_York";
 
