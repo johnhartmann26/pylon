@@ -115,6 +115,7 @@
         <ol class="rules">
           <li>Seven prompts, ${PLAY_SECONDS} seconds each. Most have hundreds of right answers. Name one player who fits.</li>
           <li>Every player is scored before kickoff by how well known he is. The more obscure your answer, the farther the ball goes.</li>
+          <li>Start typing and pick from the list, or type the full name. The list shows every player, not just the ones who fit.</li>
           <li>A miss tells you why: a real player who doesn't fit, or a name not in the records.</li>
           <li>After each play you see the famous answers in every tier and where yours ranked.</li>
         </ol>
@@ -153,8 +154,10 @@
         <p class="meta">${fmt(p.size)} answers · ${fmt(p.counts[5])} deep balls</p>
         <form id="guess" autocomplete="off">
           <label class="sr" for="g">Player name</label>
-          <input id="g" name="g" type="text" autocapitalize="words" spellcheck="false" enterkeyhint="go" placeholder="First and last name">
+          <input id="g" name="g" type="text" autocapitalize="words" spellcheck="false" enterkeyhint="go" placeholder="Type a name"
+            role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="ac">
           <button class="btn" type="submit">Snap</button>
+          <ul class="ac" id="ac" role="listbox" aria-label="Players" hidden></ul>
         </form>
         <div class="feedback" id="fb" role="status"></div>
         <p class="misses" id="misses"></p>
@@ -183,7 +186,56 @@
     showMisses();
     input.focus();
 
+    // Name search: matching players from the whole database, best known first. Tap one to snap it.
+    const ac = document.getElementById("ac");
+    let matches = [];
+    let active = -1;
+    const closeList = () => {
+      matches = [];
+      active = -1;
+      ac.hidden = true;
+      ac.innerHTML = "";
+      input.setAttribute("aria-expanded", "false");
+      input.removeAttribute("aria-activedescendant");
+    };
+    const paintList = () => {
+      ac.innerHTML = matches
+        .map((id, i) => `<li role="option" id="ac-${i}" data-i="${i}" aria-selected="${i === active}">${esc(db.P.name[id])}</li>`)
+        .join("");
+      ac.hidden = !matches.length;
+      input.setAttribute("aria-expanded", String(!!matches.length));
+      if (active >= 0) input.setAttribute("aria-activedescendant", `ac-${active}`);
+      else input.removeAttribute("aria-activedescendant");
+    };
+    input.addEventListener("input", () => {
+      matches = DB.search(db, input.value);
+      active = -1;
+      paintList();
+    });
+    input.addEventListener("keydown", (e) => {
+      if (!matches.length) return;
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        const step = e.key === "ArrowDown" ? 1 : -1;
+        active = ((active + 1 + step + matches.length + 1) % (matches.length + 1)) - 1; // -1 = back to the typed text
+        paintList();
+      } else if (e.key === "Escape") {
+        closeList();
+      }
+    });
+    input.addEventListener("blur", () => setTimeout(closeList, 150));
+    ac.addEventListener("pointerdown", (e) => e.preventDefault()); // keep the keyboard up on phones
+    ac.addEventListener("click", (e) => {
+      const li = e.target.closest("li");
+      if (!li) return;
+      const name = db.P.name[matches[Number(li.dataset.i)]];
+      input.value = name;
+      submit(name);
+      input.focus();
+    });
+
     function submit(text) {
+      closeList();
       const r = DB.judge(db, p, text);
       if (r.kind === "empty") return;
       if (r.kind === "hit") return finish({ kind: "hit", score: r.score, readAs: r.readAs, shared: r.sharedName });
@@ -213,7 +265,7 @@
 
     document.getElementById("guess").addEventListener("submit", (e) => {
       e.preventDefault();
-      submit(input.value.trim());
+      submit(active >= 0 ? db.P.name[matches[active]] : input.value.trim());
     });
     document.getElementById("punt").addEventListener("click", () => finish({ kind: "punt" }));
 

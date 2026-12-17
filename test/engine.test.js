@@ -159,3 +159,22 @@ test("nicknames resolve, including one-word ones", () => {
   assert.equal(E.judge(db, steelers, "Mean Joe Greene").kind, "hit");
   assert.equal(E.judge(db, steelers, "Greene").kind, "oneword");
 });
+
+test("name search finds players by word starts, best known first, without revealing fit", () => {
+  const names = (q) => E.search(db, q).map((id) => P.name[id]);
+  assert.equal(names("pat mah")[0], "Patrick Mahomes");
+  assert.equal(names("megatron")[0], "Calvin Johnson");
+  assert.equal(names("terr fer")[0], "Terrance Ferguson");
+  assert.equal(names("smi")[0], "Emmitt Smith");
+  assert.deepEqual(names("ab"), [], "too short to search");
+  // Mike Williams and Michael Williams are one answer; the list shows it once.
+  const keys = E.search(db, "mike williams").map((id) => db.key[id]);
+  assert.equal(new Set(keys).size, keys.length);
+  // The list covers players who don't fit too, so it can't be used to filter.
+  assert.ok(names("bradshaw").includes("Terry Bradshaw"));
+  assert.equal(E.judge(db, ravens, "Terry Bradshaw").kind, "nofit");
+  // Every result is a real name the judge accepts.
+  for (const q of ["josh al", "tj wa", "sweetness", "jj w"]) {
+    for (const n of names(q)) assert.notEqual(E.judge(db, steelers, n).kind, "unknown", n);
+  }
+});

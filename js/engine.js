@@ -122,8 +122,10 @@
       if (!list.includes(id)) list.push(id);
     };
     const norm = new Array(count), last = new Array(count), first = new Array(count), key = new Array(count);
+    const words = new Array(count); // token lists of the name and every alias, for the name search
     for (let id = 0; id < count; id++) {
       const t = tokens(P.name[id]);
+      words[id] = [t, ...(P.alt[id] || []).map(tokens)];
       norm[id] = t.join(" ");
       last[id] = t.length > 1 ? t[t.length - 1] : "";
       first[id] = t.length ? CANON_FIRST.get(t[0]) || t[0] : "";
@@ -147,7 +149,7 @@
       count,
       byKey,
       byLen,
-      norm, last, first, key,
+      norm, last, first, key, words,
       // Data is sorted by fame, so id doubles as global fame rank.
       fameRank: (id) => id,
       teamsOf: (id) => P.franchises.filter((_, b) => (P.teams[id] >> b) & 1),
@@ -427,6 +429,37 @@
     return { kind: "unknown", suggestions };
   }
 
+  // Name search for the guess box. Every typed word must start a word of the name (or an alias), in
+  // order: "pat mah" finds Patrick Mahomes, "mike will" finds Michael Williams. Searches every player,
+  // not just the prompt's answers, so the list never gives away who fits. Best-known names first.
+  const SEARCH_MIN_CHARS = 3;
+  function wordMatch(q, w) {
+    return w.startsWith(q) || (CANON_FIRST.has(q) && CANON_FIRST.get(q) === CANON_FIRST.get(w));
+  }
+  function search(db, input, limit = 6) {
+    const q = tokens(input);
+    if (q.join("").length < SEARCH_MIN_CHARS) return [];
+    const whole = q.join(" ");
+    // Exact name or nickname first, then the real name, then aliases (birth names, middle names).
+    const buckets = [[], [], []];
+    const seen = new Set();
+    for (let id = 0; id < db.count; id++) {
+      let best = 3;
+      db.words[id].forEach((w, k) => {
+        let i = 0;
+        for (let j = 0; j < w.length && i < q.length; j++) if (wordMatch(q[i], w[j])) i++;
+        if (i < q.length) return;
+        best = Math.min(best, w.join(" ") === whole ? 0 : k === 0 ? 1 : 2);
+      });
+      if (best === 3) continue;
+      if (seen.has(db.key[id])) continue; // same name (Mike = Michael), same score: list it once
+      seen.add(db.key[id]);
+      buckets[best].push(id);
+      if (buckets[0].length + buckets[1].length >= limit) break; // ids ascend by fame, so later ones rank lower
+    }
+    return buckets.flat().slice(0, limit);
+  }
+
   // Examples for the post-play board: the most famous names in each tier.
   function boardOf(db, prompt, perTier = 5) {
     const tiers = [];
@@ -476,7 +509,7 @@
 
   const api = {
     PLAYS_PER_DAY, PLAY_SECONDS, LAUNCH, TIERS, TD_YARDS, CATALOG,
-    normalize, nameKey, distance, createDB, buildPrompt, puzzleFor, judge, scoreOf, boardOf, rng,
+    normalize, nameKey, distance, createDB, buildPrompt, puzzleFor, judge, search, scoreOf, boardOf, rng,
     easternDate, puzzleNumber, dateForPuzzle, secondsToMidnightEastern, summarize, playEmoji, shareText,
   };
   if (isNode) module.exports = api;
