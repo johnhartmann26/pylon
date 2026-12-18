@@ -167,6 +167,11 @@ test("name search finds players by word starts, best known first, without reveal
   assert.equal(names("terr fer")[0], "Terrance Ferguson");
   assert.equal(names("smi")[0], "Emmitt Smith");
   assert.deepEqual(names("ab"), [], "too short to search");
+  // A first name alone can't be browsed for answers to "Name a player named Antonio".
+  assert.deepEqual(names("antonio"), []);
+  assert.deepEqual(names("antonio b"), []);
+  assert.equal(names("antonio bro")[0], "Antonio Brown");
+  assert.equal(names("mahomes")[0], "Patrick Mahomes");
   // Mike Williams and Michael Williams are one answer; the list shows it once.
   const keys = E.search(db, "mike williams").map((id) => db.key[id]);
   assert.equal(new Set(keys).size, keys.length);
@@ -176,5 +181,27 @@ test("name search finds players by word starts, best known first, without reveal
   // Every result is a real name the judge accepts.
   for (const q of ["josh al", "tj wa", "sweetness", "jj w"]) {
     for (const n of names(q)) assert.notEqual(E.judge(db, steelers, n).kind, "unknown", n);
+  }
+});
+
+test("the how-to-play example lands one name in each tier", () => {
+  const ex = E.INTRO_EXAMPLE;
+  const p = E.buildPrompt(db, E.CATALOG.team(db).find((s) => s.id === `team-${ex.team}`));
+  ex.names.forEach((name, i) => {
+    const r = E.judge(db, p, name);
+    assert.equal(r.kind, "hit", name);
+    assert.equal(r.score.tier, i + 1, `${name} is ${r.score.tierName}`);
+  });
+});
+
+test("a first name alone never answers a first-name prompt", () => {
+  for (const s of E.CATALOG.people(db)) {
+    const m = s.q.match(/named (\w+)/);
+    if (!m) continue;
+    const p = E.buildPrompt(db, s);
+    for (const q of [m[1], `${m[1]} s`]) {
+      assert.deepEqual(E.search(db, q).filter((id) => p.valid.has(id)), [], `"${q}" lists answers`);
+    }
+    assert.notEqual(E.judge(db, p, m[1]).kind, "hit", m[1]);
   }
 });

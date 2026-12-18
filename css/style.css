@@ -99,29 +99,17 @@ a { color: inherit; }
 
 /* ---------------------------------------------------------------- intro */
 
-.rules {
-  margin: 18px 0 0;
-  padding: 0;
-  list-style: none;
-  counter-reset: r;
+.pitch {
+  font: 900 38px/1 var(--display);
+  text-transform: uppercase;
+  margin: 10px 0 0;
+  text-wrap: balance;
 }
-.rules li {
-  counter-increment: r;
-  position: relative;
-  padding: 10px 0 10px 34px;
-  border-bottom: 1px solid var(--rule);
-}
-.rules li::before {
-  content: counter(r);
-  position: absolute;
-  left: 0;
-  top: 7px;
-  font: 800 24px/1 var(--display);
-  color: var(--amber);
-}
+.lead { margin: 22px 0 0; color: var(--dim); }
+.fine { margin: 0 0 22px; }
 .tiers {
   width: 100%;
-  margin: 24px 0 26px;
+  margin: 6px 0 18px;
   border-collapse: collapse;
 }
 .tiers caption, .drive caption, .archive h2 {
@@ -140,8 +128,9 @@ a { color: inherit; }
   font-weight: 500;
 }
 .tiers th { font: 800 21px/1 var(--display); text-transform: uppercase; letter-spacing: 0.02em; }
-.tiers td { text-align: right; color: var(--dim); }
-.tiers tr:first-child th, .tiers tr:first-child td { color: var(--amber); }
+.tiers td { color: var(--dim); }
+.tiers td:last-child { text-align: right; font: 800 21px/1 var(--display); color: var(--ink); }
+.tiers tr:last-child th, .tiers tr:last-child td { color: var(--amber); }
 
 /* ---------------------------------------------------------------- scoreboard + field */
 

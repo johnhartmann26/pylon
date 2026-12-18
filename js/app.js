@@ -104,22 +104,20 @@
   function renderIntro() {
     stopTimer();
     const next = save.plays.length;
-    const rows = TIERS.filter(Boolean)
-      .slice()
-      .reverse()
-      .map((t) => `<tr><th>${t.name}</th><td>${t.yards} yds${t.yards >= TD_YARDS ? " · touchdown" : ""}</td></tr>`)
+    const ex = DB.INTRO_EXAMPLE;
+    const rows = ex.names
+      .map((name, i) => {
+        const t = TIERS[i + 1];
+        return `<tr><th>${esc(name)}</th><td>${t.name}</td><td>${t.yards}${t.yards >= TD_YARDS ? " TD" : ""}</td></tr>`;
+      })
       .join("");
     app.innerHTML = `
       <section class="intro">
         <p class="dateline">${esc(dateLabel(n, { weekday: "long", month: "long", day: "numeric", year: "numeric" }))}</p>
-        <ol class="rules">
-          <li>Seven prompts, ${PLAY_SECONDS} seconds each. Most have hundreds of right answers. Name one player who fits.</li>
-          <li>Every player is scored before kickoff by how well known he is. The more obscure your answer, the farther the ball goes.</li>
-          <li>Start typing and pick from the list, or type the full name. The list shows every player, not just the ones who fit.</li>
-          <li>A miss tells you why: a real player who doesn't fit, or a name not in the records.</li>
-          <li>After each play you see the famous answers in every tier and where yours ranked.</li>
-        </ol>
-        <table class="tiers"><caption>Yardage</caption><tbody>${rows}</tbody></table>
+        <h1 class="pitch">The less famous, the farther it goes.</h1>
+        <p class="lead">Name a player who fits the prompt. Say it’s “Played for the ${esc(db.teamNick(ex.team))}”:</p>
+        <table class="tiers"><tbody>${rows}</tbody></table>
+        <p class="fine">${PLAYS_PER_DAY} plays, ${PLAY_SECONDS} seconds each. Wrong guesses are free, so keep firing.</p>
         <button class="btn" id="go">${next === 0 ? "Kick off" : `Resume at play ${next + 1}`}</button>
         ${archiveHTML()}
       </section>`;

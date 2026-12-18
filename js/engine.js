@@ -38,6 +38,12 @@
     [150, 4], // below 1.5: at least explosive
   ];
 
+  // The how-to-play example: one prompt, one real answer per tier, 1 to 5. A test keeps them honest.
+  const INTRO_EXAMPLE = {
+    team: "CHI",
+    names: ["Walter Payton", "Mike Ditka", "Jim McMahon", "Rex Grossman", "Bob Avellini"],
+  };
+
   const POSITIONS = {
     Q: "QB", R: "RB", W: "WR", T: "TE", O: "OL", D: "DL", L: "LB", B: "DB", K: "K", P: "P", S: "LS",
   };
@@ -125,14 +131,17 @@
     const words = new Array(count); // token lists of the name and every alias, for the name search
     for (let id = 0; id < count; id++) {
       const t = tokens(P.name[id]);
-      words[id] = [t, ...(P.alt[id] || []).map(tokens)];
+      // A one-word alias that is just the first name ("Lamar" for Lamar Jackson) is no nickname;
+      // keeping it would let "Lamar" answer "Name a player named Lamar".
+      const alts = (P.alt[id] || []).filter((a) => { const at = tokens(a); return at.length > 1 || at[0] !== t[0]; });
+      words[id] = [t, ...alts.map(tokens)];
       norm[id] = t.join(" ");
       last[id] = t.length > 1 ? t[t.length - 1] : "";
       first[id] = t.length ? CANON_FIRST.get(t[0]) || t[0] : "";
       key[id] = nameKey(P.name[id]);
       add(key[id], id);
       add(t.join(""), id); // unfolded spelling too, so a typo of "Terry" still lands near "Terry"
-      for (const alt of P.alt[id] || []) {
+      for (const alt of alts) {
         add(nameKey(alt), id);
         add(tokens(alt).join(""), id);
       }
@@ -430,7 +439,7 @@
   }
 
   // Name search for the guess box. Every typed word must start a word of the name (or an alias), in
-  // order: "pat mah" finds Patrick Mahomes, "mike will" finds Michael Williams. Searches every player,
+  // order, with 3+ letters of the surname: "pat mah" finds Patrick Mahomes, "mike will" finds Michael Williams. Searches every player,
   // not just the prompt's answers, so the list never gives away who fits. Best-known names first.
   const SEARCH_MIN_CHARS = 3;
   function wordMatch(q, w) {
@@ -447,9 +456,20 @@
       let best = 3;
       db.words[id].forEach((w, k) => {
         let i = 0;
-        for (let j = 0; j < w.length && i < q.length; j++) if (wordMatch(q[i], w[j])) i++;
+        let surname = false; // typed 3+ letters of a word after the first name
+        for (let j = 0; j < w.length && i < q.length; j++) {
+          if (!wordMatch(q[i], w[j])) continue;
+          // Real name: any word after the first (Smith-Njigba is two words). Alias: only its last
+          // word, since aliases carry middle names (Plaxico Antonio Burress).
+          if ((k === 0 ? j > 0 : j === w.length - 1) && q[i].length >= SEARCH_MIN_CHARS) surname = true;
+          i++;
+        }
         if (i < q.length) return;
-        best = Math.min(best, w.join(" ") === whole ? 0 : k === 0 ? 1 : 2);
+        const exact = w.join(" ") === whole;
+        // A first name alone ("antonio", "antonio b") would list answers to "Name a player named
+        // Antonio" for free. The list finishes names you already have, so it waits for the surname.
+        if (!exact && !surname) return;
+        best = Math.min(best, exact ? 0 : k === 0 ? 1 : 2);
       });
       if (best === 3) continue;
       if (seen.has(db.key[id])) continue; // same name (Mike = Michael), same score: list it once
@@ -508,7 +528,7 @@
   }
 
   const api = {
-    PLAYS_PER_DAY, PLAY_SECONDS, LAUNCH, TIERS, TD_YARDS, CATALOG,
+    PLAYS_PER_DAY, PLAY_SECONDS, LAUNCH, TIERS, TD_YARDS, CATALOG, INTRO_EXAMPLE,
     normalize, nameKey, distance, createDB, buildPrompt, puzzleFor, judge, search, scoreOf, boardOf, rng,
     easternDate, puzzleNumber, dateForPuzzle, secondsToMidnightEastern, summarize, playEmoji, shareText,
   };
