@@ -30,7 +30,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CACHE = os.path.join(ROOT, ".cache")
 OUT = os.path.join(ROOT, "js", "players-data.js")
 UA = "DeepBallTriviaBuild/0.1 (static data build)"
-FIRST_SEASON, LAST_SEASON = 1920, 2025
+FIRST_SEASON, LAST_SEASON = 1920, 2026
 
 
 def download(url, path):
@@ -50,6 +50,8 @@ def fetch_sources():
         download(f"{rel}/rosters/roster_{y}.csv", os.path.join(CACHE, "rosters", f"roster_{y}.csv"))
     download(f"{rel}/players/players.csv", os.path.join(CACHE, "players.csv"))
     download(f"{rel}/draft_picks/draft_picks.csv", os.path.join(CACHE, "draft_picks.csv"))
+    for y in range(LAST_SEASON - 3, LAST_SEASON + 1):
+        download(f"{rel}/stats_player/stats_player_reg_{y}.csv", os.path.join(CACHE, "stats", f"stats_player_reg_{y}.csv"))
     wd = os.path.join(CACHE, "wikidata.csv")
     if not os.path.exists(wd):
         q = ("SELECT ?item ?pfr ?title ?dob ?sl WHERE { ?item wdt:P3561 ?pfr . "
@@ -59,6 +61,20 @@ def fetch_sources():
         req = urllib.request.Request("https://query.wikidata.org/sparql", data=data,
                                      headers={"User-Agent": UA, "Accept": "text/csv"})
         with urllib.request.urlopen(req, timeout=300) as r, open(wd, "wb") as f:
+            f.write(r.read())
+    # Rookies get Wikipedia articles long before Wikidata links them to Pro Football Reference, so
+    # also pull young American football players without a PFR id; they match by name + birth date.
+    young = os.path.join(CACHE, "wikidata_young.csv")
+    if not os.path.exists(young):
+        q = ("SELECT ?item ?pfr ?title ?dob ?sl WHERE { ?item wdt:P106 wd:Q19204627 ; wdt:P569 ?dob . "
+             "FILTER(?dob >= \"1999-01-01\"^^xsd:dateTime) FILTER NOT EXISTS { ?item wdt:P3561 [] } "
+             "BIND(\"\" AS ?pfr) "
+             "?art schema:about ?item ; schema:isPartOf <https://en.wikipedia.org/> ; schema:name ?title . "
+             "?item wikibase:sitelinks ?sl }")
+        data = urllib.parse.urlencode({"query": q}).encode()
+        req = urllib.request.Request("https://query.wikidata.org/sparql", data=data,
+                                     headers={"User-Agent": UA, "Accept": "text/csv"})
+        with urllib.request.urlopen(req, timeout=300) as r, open(young, "wb") as f:
             f.write(r.read())
 
 
@@ -138,6 +154,22 @@ class DSU:
             self.p[rb] = ra
 
 
+def recent_producers():
+    """Squashed names of players with a starter-level regular season in the last four seasons."""
+    names = set()
+    for y in range(LAST_SEASON - 3, LAST_SEASON + 1):
+        path = os.path.join(CACHE, "stats", f"stats_player_reg_{y}.csv")
+        if not os.path.exists(path):
+            continue
+        with open(path, newline="") as fh:
+            for r in csv.DictReader(fh):
+                f = lambda k: float(r.get(k) or 0)
+                if (f("passing_yards") >= 1500 or f("fantasy_points_ppr") >= 120 or f("def_sacks") >= 7
+                        or f("def_interceptions") >= 4 or f("def_tackles_solo") + f("def_tackle_assists") >= 110):
+                    names.add(norm(r["player_display_name"]).replace(" ", ""))
+    return names
+
+
 def apply_familiarity(out):
     """Blend hand ratings (tools/familiarity.csv, 1-5) with the data signal.
 
@@ -149,6 +181,12 @@ def apply_familiarity(out):
     with open(os.path.join(ROOT, "tools", "familiarity.csv"), newline="") as fh:
         for r in csv.DictReader(line for line in fh if not line.startswith("#")):
             ratings[norm(r["name"]).replace(" ", "")] = int(r["rating"])
+    # Anyone with a real season lately is known to his team's fans at least: rate him 2 unless
+    # rated by hand, so a 1,000-yard back can't be a deep ball before anyone gets to rating him.
+    producers = recent_producers()
+    for k in producers:
+        ratings.setdefault(k, 2)
+    print(len(producers), "recent producers (rated 2 unless rated by hand)", file=sys.stderr)
     best = {}
     for i, x in enumerate(out):
         k = norm(x["n"]).replace(" ", "")
@@ -250,12 +288,20 @@ def main():
     title_name = lambda t: re.sub(r'"[^"]*"\s*', "", re.sub(r"\s*\(.*\)$", "", t))
     wd_by_pfr, wd_by_name_dob, wd_by_dob, wd_by_name = {}, defaultdict(set), defaultdict(set), defaultdict(set)
     wd_rec = {}
-    with open(os.path.join(CACHE, "wikidata.csv"), newline="") as fh:
-        for r in csv.DictReader(fh):
+    wd_rows = []
+    for fname in ("wikidata.csv", "wikidata_young.csv"):
+        path = os.path.join(CACHE, fname)
+        if os.path.exists(path):
+            with open(path, newline="") as fh:
+                wd_rows.extend(csv.DictReader(fh))
+    for r in wd_rows:
             qid = r["item"].rsplit("/", 1)[-1]
+            if qid in wd_rec:
+                continue
             rec = (r["title"], int(r["sl"] or 0), qid)
             wd_rec[qid] = rec
-            wd_by_pfr[r["pfr"].split("/")[-1]] = rec
+            if r["pfr"]:
+                wd_by_pfr[r["pfr"].split("/")[-1]] = rec
             wd_by_name[sq(title_name(r["title"]))].add(qid)
             if re.match(r"\d{4}-\d\d-\d\d", r["dob"] or ""):
                 dob = r["dob"][:10]

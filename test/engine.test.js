@@ -64,6 +64,12 @@ test("typos are forgiven, made-up names are not", () => {
   }
   // A made-up surname doesn't drift onto a real player.
   const antonio = E.buildPrompt(db, E.CATALOG.people(db).find((s) => s.id === "named-antonio"));
+  // Nor does a different first name with the right surname (a beta tester's "Robert Rodriguez").
+  const anyone = prompt("team", "team-PIT");
+  for (const id of db.byKey.get(E.nameKey("Ruben Rodriguez")) || []) {
+    const r = E.judge(db, { ...anyone, valid: new Set([id]) }, "Robert Rodriguez");
+    assert.ok(r.kind !== "hit" || E.nameKey(r.readAs || "Robert Rodriguez") === E.nameKey("Robert Rodriguez"), "Robert -> Ruben");
+  }
   for (const typed of ["Antonio Bowl", "Antonio Zzz", "Antonio Smoth Jones"]) {
     assert.notEqual(E.judge(db, antonio, typed).kind, "hit", typed);
   }

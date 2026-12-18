@@ -117,6 +117,7 @@
   // Typo allowance by length: whole name, then the surname on its own.
   const fuzzBudget = (len) => (len >= 14 ? 3 : len >= 9 ? 2 : len >= 5 ? 1 : 0);
   const surnameBudget = (len) => (len >= 8 ? 2 : len >= 4 ? 1 : 0);
+  const firstBudget = (len) => (len >= 8 ? 2 : len >= 4 ? 1 : 0);
 
   // ---------------------------------------------------------------- player database
 
@@ -124,9 +125,11 @@
     const count = P.name.length;
     const byKey = new Map();
     const keyLast = new Map(); // lookup key -> surname as written in that name or alias
-    const add = (k, id, last) => {
+    const keyFirst = new Map(); // lookup key -> first name as written
+    const add = (k, id, last, firstWord) => {
       if (!k) return;
       if (last && !keyLast.has(k)) keyLast.set(k, last);
+      if (last && firstWord && !keyFirst.has(k)) keyFirst.set(k, firstWord);
       let list = byKey.get(k);
       if (!list) byKey.set(k, (list = []));
       if (!list.includes(id)) list.push(id);
@@ -141,13 +144,13 @@
       last[id] = t.length > 1 ? t[t.length - 1] : "";
       first[id] = t.length ? CANON_FIRST.get(t[0]) || t[0] : "";
       key[id] = nameKey(P.name[id]);
-      add(key[id], id, last[id]);
-      add(t.join(""), id, last[id]); // unfolded spelling too, so a typo of "Terry" still lands near "Terry"
+      add(key[id], id, last[id], t[0]);
+      add(t.join(""), id, last[id], t[0]); // unfolded spelling too, so a typo of "Terry" still lands near "Terry"
       for (const alt of alts) {
         const at = tokens(alt);
         const al = at.length > 1 ? at[at.length - 1] : "";
-        add(nameKey(alt), id, al);
-        add(at.join(""), id, al);
+        add(nameKey(alt), id, al, at[0]);
+        add(at.join(""), id, al, at[0]);
       }
     }
     // Keys bucketed by length make the typo search cheap.
@@ -162,6 +165,7 @@
       count,
       byKey,
       keyLast,
+      keyFirst,
       byLen,
       norm, last, first, key,
       // Data is sorted by fame, so id doubles as global fame rank.
@@ -409,7 +413,28 @@
   //   { kind: "hit", score, readAs? }        readAs set when a typo was corrected
   //   { kind: "nofit", ids }                 real player(s), none fit this prompt
   //   { kind: "unknown" }                    no player by that name, even allowing for typos
+  // Each part of a corrected name has to be a plausible typo of the real part, not just the whole:
+  // "Robert Rodriguez" is not Ruben Rodriguez, "Tony Ross" is not Anthony Moss.
+  function partsMatch(db, t, cand) {
+    const realLast = db.keyLast.get(cand);
+    const realFirst = db.keyFirst.get(cand);
+    const lastTyped = t[t.length - 1];
+    if (realLast) {
+      if (lastTyped[0] !== realLast[0]) return false; // people rarely miss a surname's first letter
+      const b = surnameBudget(realLast.length);
+      if (distance(lastTyped, realLast, b) > b) return false;
+    }
+    if (realFirst) {
+      const f = t[0];
+      const same = f === realFirst || (CANON_FIRST.get(f) || f) === (CANON_FIRST.get(realFirst) || realFirst);
+      const b = firstBudget(realFirst.length);
+      if (!same && distance(f, realFirst, b) > b) return false;
+    }
+    return true;
+  }
+
   function judge(db, prompt, input) {
+    const nameParts = (t, cand) => partsMatch(db, t, cand);
     const t = tokens(input);
     if (!t.length) return { kind: "empty" };
     const k = nameKey(input);
@@ -436,13 +461,7 @@
         if (d > budget) continue;
         const ids = db.byKey.get(cand);
         const best = Math.min(...ids);
-        const lastReal = db.last[best];
-        if (lastReal && t.length > 1) {
-          // People rarely miss a surname's first letter: "Ross" is not a typo for Moss.
-          if (lastTyped[0] !== lastReal[0]) continue;
-          const sb = surnameBudget(lastReal.length);
-          if (distance(lastTyped, lastReal, sb) > sb) continue;
-        }
+        if (t.length > 1 && !nameParts(t, cand)) continue;
         found.push({ cand, d, best, fits: ids.some((id) => prompt.valid.has(id)) });
       }
     }

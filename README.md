@@ -24,13 +24,20 @@ Open `index.html` in a browser. No build step, no server.
 
 ```sh
 npm test                          # engine + data checks
-python3 tools/fetch_pageviews.py  # slow; Wikipedia rate-limits, resumable
+python3 tools/fetch_pageviews.py         # slow; Wikipedia rate-limits, resumable
+python3 tools/fetch_recent_pageviews.py  # young players (rookies lack PFR links in Wikidata)
 python3 tools/build_data.py       # rebuilds js/players-data.js from .cache/
 ```
 
 ## How fame is measured
 
-`tools/build_data.py` merges every nflverse season roster from 1920 to 2025 into one record per player (32,585 players), maps old team codes to today's franchises (Houston Oilers count for the Titans), and links each player to English Wikipedia through Wikidata's Pro Football Reference ID. Fame blends 60-day Wikipedia pageviews with the number of language editions covering the player, then discounts players with one to three seasons, so a sprinter or actor with a cup of coffee in the league stays a deep cut. Titles whose pageviews haven't been fetched get the median for their edition count.
+`tools/build_data.py` merges every nflverse season roster from 1920 to 2026 into one record per player (33,258 players), maps old team codes to today's franchises (Houston Oilers count for the Titans), and links each player to English Wikipedia through Wikidata's Pro Football Reference ID. Fame blends 60-day Wikipedia pageviews with the number of language editions covering the player, then discounts players with one to three seasons, so a sprinter or actor with a cup of coffee in the league stays a deep cut. Titles whose pageviews haven't been fetched get the median for their edition count.
+
+Hand ratings in `tools/familiarity.csv` (1-5) set each player's band. Anyone with a starter-level season in the last four years (1,500 passing yards, 120 PPR points, 7 sacks, 4 interceptions or 110 tackles, from nflverse season stats) counts as at least a 2, so a productive current player is never a deep ball.
+
+## Data editions
+
+A puzzle keeps the player data it launched with. `index.html` loads `js/players-data-2025.js` for Nos. 1-4 and `js/players-data.js` from No. 5 on. To ship a data update without changing a day already in play, freeze the current file under a new name and add a line to that loader.
 
 ## Files
 
