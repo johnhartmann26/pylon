@@ -192,3 +192,27 @@ test("a first name alone never answers a first-name prompt", () => {
     assert.notEqual(E.judge(db, p, m[1]).kind, "hit", m[1]);
   }
 });
+
+test("suggestions only appear once the guess and its surname are each ~85% of a real name", () => {
+  const names = (q) => E.suggest(db, q).map((id) => P.name[id]);
+  assert.deepEqual(names("antonio"), []);
+  assert.deepEqual(names("antonio bro"), []);
+  assert.deepEqual(names("antonio brow"), [], "short surnames must be complete");
+  assert.deepEqual(names("antonio brown"), ["Antonio Brown"]);
+  assert.deepEqual(names("caleb willi"), []);
+  assert.deepEqual(names("caleb william"), ["Caleb Williams"], "long surnames get one letter of slack");
+  assert.deepEqual(names("christian mccaffery"), ["Christian McCaffrey"]);
+  assert.deepEqual(names("jamar chase"), ["Ja'Marr Chase"]);
+  assert.deepEqual(names("megatron"), ["Calvin Johnson"]);
+  // No first-name prompt can be browsed: first name plus up to two letters never lists anyone.
+  for (const s of E.CATALOG.people(db)) {
+    const m = s.q.match(/named (\w+)/);
+    if (!m) continue;
+    // Exact nicknames ("Jimmy G") are names in their own right, not browsing.
+    const browse = (q) => (db.byKey.has(E.nameKey(q)) ? [] : names(q));
+    for (const c of "abcdefghijklmnopqrstuvwxyz") {
+      assert.deepEqual(browse(`${m[1]} ${c}`), [], `${m[1]} ${c}`);
+      assert.deepEqual(browse(`${m[1]} ${c}a`).concat(browse(`${m[1]} ${c}o`)), [], `${m[1]} ${c}?`);
+    }
+  }
+});

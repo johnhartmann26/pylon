@@ -123,8 +123,10 @@
   function createDB(P) {
     const count = P.name.length;
     const byKey = new Map();
-    const add = (k, id) => {
+    const keyLast = new Map(); // lookup key -> surname as written in that name or alias
+    const add = (k, id, last) => {
       if (!k) return;
+      if (last && !keyLast.has(k)) keyLast.set(k, last);
       let list = byKey.get(k);
       if (!list) byKey.set(k, (list = []));
       if (!list.includes(id)) list.push(id);
@@ -139,11 +141,13 @@
       last[id] = t.length > 1 ? t[t.length - 1] : "";
       first[id] = t.length ? CANON_FIRST.get(t[0]) || t[0] : "";
       key[id] = nameKey(P.name[id]);
-      add(key[id], id);
-      add(t.join(""), id); // unfolded spelling too, so a typo of "Terry" still lands near "Terry"
+      add(key[id], id, last[id]);
+      add(t.join(""), id, last[id]); // unfolded spelling too, so a typo of "Terry" still lands near "Terry"
       for (const alt of alts) {
-        add(nameKey(alt), id);
-        add(tokens(alt).join(""), id);
+        const at = tokens(alt);
+        const al = at.length > 1 ? at[at.length - 1] : "";
+        add(nameKey(alt), id, al);
+        add(at.join(""), id, al);
       }
     }
     // Keys bucketed by length make the typo search cheap.
@@ -157,6 +161,7 @@
       P,
       count,
       byKey,
+      keyLast,
       byLen,
       norm, last, first, key,
       // Data is sorted by fame, so id doubles as global fame rank.
@@ -448,6 +453,45 @@
     return resolve(ids, db.P.name[Math.min(...ids)]);
   }
 
+  // Suggestions while typing appear only once the guess is within 15% of a full name, counting
+  // missing letters and typos alike ("antonio brow" shows Antonio Brown; "antonio bro" shows nothing).
+  // By then the guesser already knows the name, so the list confirms it and never feeds answers.
+  const SUGGEST_MATCH = 0.85;
+  function suggest(db, input, limit = 3) {
+    const t = tokens(input);
+    const k = nameKey(input);
+    if (t.length < 2) return db.byKey.has(k) ? [Math.min(...db.byKey.get(k))] : []; // exact nickname only
+    const lastTyped = t[t.length - 1];
+    const found = [];
+    const maxLen = Math.floor(k.length / SUGGEST_MATCH) + 1;
+    for (let len = Math.max(1, k.length - 3); len <= maxLen; len++) {
+      const allowed = Math.floor(len * (1 - SUGGEST_MATCH) + 1e-9);
+      for (const cand of db.byLen.get(len) || []) {
+        const d = cand === k ? 0 : distance(k, cand, allowed);
+        if (d > allowed) continue;
+        // The surname has to clear the same bar on its own, so short surnames must be typed in full:
+        // otherwise "tony ba" would already list Tony Bua.
+        const realLast = db.keyLast.get(cand);
+        if (realLast) {
+          if (realLast[0] !== lastTyped[0]) continue;
+          const lastAllowed = Math.floor(realLast.length * (1 - SUGGEST_MATCH) + 1e-9);
+          if (distance(lastTyped, realLast, lastAllowed) > lastAllowed) continue;
+        }
+        found.push({ best: Math.min(...db.byKey.get(cand)), sim: 1 - d / len });
+      }
+    }
+    found.sort((a, b) => b.sim - a.sim || a.best - b.best);
+    const seen = new Set();
+    const out = [];
+    for (const f of found) {
+      if (seen.has(db.key[f.best])) continue;
+      seen.add(db.key[f.best]);
+      out.push(f.best);
+      if (out.length === limit) break;
+    }
+    return out;
+  }
+
   // Examples for the post-play board: the most famous names in each tier.
   function boardOf(db, prompt, perTier = 5) {
     const tiers = [];
@@ -497,7 +541,7 @@
 
   const api = {
     PLAYS_PER_DAY, PLAY_SECONDS, LAUNCH, TIERS, TD_YARDS, CATALOG, INTRO_EXAMPLE,
-    normalize, nameKey, distance, createDB, buildPrompt, puzzleFor, judge, scoreOf, boardOf, rng,
+    normalize, nameKey, distance, createDB, buildPrompt, puzzleFor, judge, suggest, scoreOf, boardOf, rng,
     easternDate, puzzleNumber, dateForPuzzle, secondsToMidnightEastern, summarize, playEmoji, shareText,
   };
   if (isNode) module.exports = api;

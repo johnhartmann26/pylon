@@ -154,6 +154,7 @@
           <label class="sr" for="g">Player name</label>
           <input id="g" name="g" type="text" autocapitalize="words" spellcheck="false" enterkeyhint="go" placeholder="First and last name">
           <button class="btn" type="submit">Snap</button>
+          <ul class="ac" id="ac" aria-label="Matching players" hidden></ul>
         </form>
         <div class="feedback" id="fb" role="status"></div>
         <p class="misses" id="misses"></p>
@@ -182,7 +183,28 @@
     showMisses();
     input.focus();
 
+    // Once the guess is ~85% of a real name, show who it will be read as. Tap to snap.
+    const ac = document.getElementById("ac");
+    const closeList = () => {
+      ac.hidden = true;
+      ac.innerHTML = "";
+    };
+    input.addEventListener("input", () => {
+      const ids = DB.suggest(db, input.value);
+      ac.innerHTML = ids.map((id) => `<li><button type="button">${esc(db.P.name[id])}</button></li>`).join("");
+      ac.hidden = !ids.length;
+    });
+    ac.addEventListener("pointerdown", (e) => e.preventDefault()); // keep the keyboard up on phones
+    ac.addEventListener("click", (e) => {
+      const b = e.target.closest("button");
+      if (!b) return;
+      input.value = b.textContent;
+      submit(b.textContent);
+      input.focus();
+    });
+
     function submit(text) {
+      closeList();
       const r = DB.judge(db, p, text);
       if (r.kind === "empty") return;
       if (r.kind === "hit") return finish({ kind: "hit", score: r.score, readAs: r.readAs, shared: r.sharedName });

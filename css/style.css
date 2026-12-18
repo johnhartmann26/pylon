@@ -239,6 +239,31 @@ a { color: inherit; }
   padding: 12px 12px;
   font: 600 20px/1.1 var(--body);
 }
+.ac {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  z-index: 5;
+  margin: 0;
+  padding: 4px 0;
+  list-style: none;
+  background: #f6f1e5;
+  border-radius: 2px;
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.45);
+}
+.ac button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  background: none;
+  border: 0;
+  padding: 10px 12px;
+  color: #121212;
+  font: 600 18px/1.2 var(--body);
+  cursor: pointer;
+}
+.ac button:hover, .ac button:focus-visible { background: var(--amber); outline: none; }
 #guess input::placeholder { color: #8b877d; }
 .feedback { min-height: 1.4em; margin: 10px 0 0; color: var(--red); font-weight: 600; }
 .misses { margin: 2px 0 8px; color: var(--dim); font-size: 15px; }
