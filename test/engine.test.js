@@ -39,20 +39,34 @@ test("misses say whether the player is real", () => {
 
   const unknown = E.judge(db, ravens, "Zxqv Plorbington");
   assert.equal(unknown.kind, "unknown");
-  assert.deepEqual(unknown.suggestions, []);
 
   assert.equal(E.judge(db, ravens, "Bradshaw").kind, "oneword");
   assert.equal(E.judge(db, ravens, "  ").kind, "empty");
 });
 
-test("one-letter typos are corrected, bigger ones get suggestions", () => {
-  const fixed = E.judge(db, steelers, "Terry Bradshw");
-  assert.equal(fixed.kind, "hit");
-  assert.equal(fixed.readAs, "Terry Bradshaw");
-
-  const far = E.judge(db, steelers, "Tery Bradshw");
-  assert.equal(far.kind, "unknown");
-  assert.ok(far.suggestions.includes("Terry Bradshaw"), far.suggestions.join(", "));
+test("typos are forgiven, made-up names are not", () => {
+  const lions = prompt("team", "team-DET");
+  const cases = [
+    [steelers, "Terry Bradshw", "Terry Bradshaw"],
+    [steelers, "Tery Bradshw", "Terry Bradshaw"],
+    [steelers, "Antonio Brwon", "Antonio Brown"],
+    [prompt("team", "team-KC"), "Patrik Mahomes", "Patrick Mahomes"],
+    [prompt("team", "team-CAR"), "Christian McCaffery", "Christian McCaffrey"],
+    [prompt("team", "team-CIN"), "Jamar Chase", "Ja'Marr Chase"],
+    [prompt("team", "team-DAL"), "Ezekial Elliot", "Ezekiel Elliott"],
+    [prompt("team", "team-SF"), "Kyle Juszcyk", "Kyle Juszczyk"],
+    [lions, "Amon Ra St Brown", "Amon-Ra St. Brown"],
+  ];
+  for (const [p, typed, real] of cases) {
+    const r = E.judge(db, p, typed);
+    assert.equal(r.kind, "hit", `${typed}: ${r.kind}`);
+    assert.equal(P.name[r.score.id], real, typed);
+  }
+  // A made-up surname doesn't drift onto a real player.
+  const antonio = E.buildPrompt(db, E.CATALOG.people(db).find((s) => s.id === "named-antonio"));
+  for (const typed of ["Antonio Bowl", "Antonio Zzz", "Antonio Smoth Jones"]) {
+    assert.notEqual(E.judge(db, antonio, typed).kind, "hit", typed);
+  }
 });
 
 test("nicknames fold to the same player", () => {
@@ -160,30 +174,6 @@ test("nicknames resolve, including one-word ones", () => {
   assert.equal(E.judge(db, steelers, "Greene").kind, "oneword");
 });
 
-test("name search finds players by word starts, best known first, without revealing fit", () => {
-  const names = (q) => E.search(db, q).map((id) => P.name[id]);
-  assert.equal(names("pat mah")[0], "Patrick Mahomes");
-  assert.equal(names("megatron")[0], "Calvin Johnson");
-  assert.equal(names("terr fer")[0], "Terrance Ferguson");
-  assert.equal(names("smi")[0], "Emmitt Smith");
-  assert.deepEqual(names("ab"), [], "too short to search");
-  // A first name alone can't be browsed for answers to "Name a player named Antonio".
-  assert.deepEqual(names("antonio"), []);
-  assert.deepEqual(names("antonio b"), []);
-  assert.equal(names("antonio bro")[0], "Antonio Brown");
-  assert.equal(names("mahomes")[0], "Patrick Mahomes");
-  // Mike Williams and Michael Williams are one answer; the list shows it once.
-  const keys = E.search(db, "mike williams").map((id) => db.key[id]);
-  assert.equal(new Set(keys).size, keys.length);
-  // The list covers players who don't fit too, so it can't be used to filter.
-  assert.ok(names("bradshaw").includes("Terry Bradshaw"));
-  assert.equal(E.judge(db, ravens, "Terry Bradshaw").kind, "nofit");
-  // Every result is a real name the judge accepts.
-  for (const q of ["josh al", "tj wa", "sweetness", "jj w"]) {
-    for (const n of names(q)) assert.notEqual(E.judge(db, steelers, n).kind, "unknown", n);
-  }
-});
-
 test("the how-to-play example lands one name in each tier", () => {
   const ex = E.INTRO_EXAMPLE;
   const p = E.buildPrompt(db, E.CATALOG.team(db).find((s) => s.id === `team-${ex.team}`));
@@ -199,9 +189,6 @@ test("a first name alone never answers a first-name prompt", () => {
     const m = s.q.match(/named (\w+)/);
     if (!m) continue;
     const p = E.buildPrompt(db, s);
-    for (const q of [m[1], `${m[1]} s`]) {
-      assert.deepEqual(E.search(db, q).filter((id) => p.valid.has(id)), [], `"${q}" lists answers`);
-    }
     assert.notEqual(E.judge(db, p, m[1]).kind, "hit", m[1]);
   }
 });

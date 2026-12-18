@@ -229,26 +229,6 @@ a { color: inherit; }
   margin-top: 18px;
   position: relative;
 }
-.ac {
-  position: absolute;
-  top: calc(100% + 4px);
-  left: 0;
-  right: 0;
-  z-index: 5;
-  margin: 0;
-  padding: 4px 0;
-  list-style: none;
-  background: #f6f1e5;
-  color: #121212;
-  border-radius: 2px;
-  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.45);
-}
-.ac li {
-  padding: 10px 12px;
-  font: 600 18px/1.2 var(--body);
-  cursor: pointer;
-}
-.ac li:hover, .ac li[aria-selected="true"] { background: var(--amber); }
 #guess input {
   flex: 1;
   min-width: 0;
@@ -317,6 +297,13 @@ a { color: inherit; }
   padding: 2px 5px 1px;
   margin-left: 4px;
   vertical-align: 2px;
+}
+#go {
+  display: block;
+  width: 100%;
+  padding: 22px;
+  font-size: 34px;
+  letter-spacing: 0.06em;
 }
 .btn.sticky {
   position: sticky;
@@ -413,17 +400,6 @@ a { color: inherit; }
 .tag-unknown { background: var(--red); color: #141008; }
 .card { color: var(--dim); font-size: 15px; }
 .card b { color: var(--ink); font-weight: 600; margin-right: 6px; }
-.sugg { color: var(--dim); font-size: 15px; }
-.sugg-btn {
-  background: none;
-  border: 1px solid var(--amber);
-  color: var(--amber);
-  border-radius: 2px;
-  padding: 3px 8px;
-  margin: 4px 4px 0 0;
-  font-weight: 600;
-  cursor: pointer;
-}
 .misses span { color: var(--dim); font-size: 13px; }
 .note { margin: 0 0 4px; }
 .rankline { margin: 2px 0 0; color: var(--dim); font-size: 15px; }

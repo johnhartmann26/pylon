@@ -114,7 +114,9 @@
     }
     return prev[b.length];
   }
-  const fuzzBudget = (len) => (len >= 10 ? 2 : len >= 6 ? 1 : 0);
+  // Typo allowance by length: whole name, then the surname on its own.
+  const fuzzBudget = (len) => (len >= 14 ? 3 : len >= 9 ? 2 : len >= 5 ? 1 : 0);
+  const surnameBudget = (len) => (len >= 8 ? 2 : len >= 4 ? 1 : 0);
 
   // ---------------------------------------------------------------- player database
 
@@ -128,13 +130,11 @@
       if (!list.includes(id)) list.push(id);
     };
     const norm = new Array(count), last = new Array(count), first = new Array(count), key = new Array(count);
-    const words = new Array(count); // token lists of the name and every alias, for the name search
     for (let id = 0; id < count; id++) {
       const t = tokens(P.name[id]);
       // A one-word alias that is just the first name ("Lamar" for Lamar Jackson) is no nickname;
       // keeping it would let "Lamar" answer "Name a player named Lamar".
       const alts = (P.alt[id] || []).filter((a) => { const at = tokens(a); return at.length > 1 || at[0] !== t[0]; });
-      words[id] = [t, ...alts.map(tokens)];
       norm[id] = t.join(" ");
       last[id] = t.length > 1 ? t[t.length - 1] : "";
       first[id] = t.length ? CANON_FIRST.get(t[0]) || t[0] : "";
@@ -158,7 +158,7 @@
       count,
       byKey,
       byLen,
-      norm, last, first, key, words,
+      norm, last, first, key,
       // Data is sorted by fame, so id doubles as global fame rank.
       fameRank: (id) => id,
       teamsOf: (id) => P.franchises.filter((_, b) => (P.teams[id] >> b) & 1),
@@ -403,7 +403,7 @@
   //   { kind: "empty" } | { kind: "oneword" }
   //   { kind: "hit", score, readAs? }        readAs set when a typo was corrected
   //   { kind: "nofit", ids }                 real player(s), none fit this prompt
-  //   { kind: "unknown", suggestions }       no player by that name; suggestions are close spellings
+  //   { kind: "unknown" }                    no player by that name, even allowing for typos
   function judge(db, prompt, input) {
     const t = tokens(input);
     if (!t.length) return { kind: "empty" };
@@ -420,64 +420,32 @@
 
     if (db.byKey.has(k)) return resolve(db.byKey.get(k));
 
-    // Typo search over every known name.
+    // Typo search over every known name. Generous on the whole name, stricter on the surname so a
+    // made-up surname can't drift onto a real player ("Antonio Bowl" is not Antonio Brown).
     const budget = fuzzBudget(k.length);
+    const lastTyped = t[t.length - 1];
     const found = [];
     for (let len = k.length - budget; len <= k.length + budget; len++) {
       for (const cand of db.byLen.get(len) || []) {
         const d = distance(k, cand, budget);
-        if (d <= budget) found.push({ cand, d, best: Math.min(...db.byKey.get(cand)) });
+        if (d > budget) continue;
+        const ids = db.byKey.get(cand);
+        const best = Math.min(...ids);
+        const lastReal = db.last[best];
+        if (lastReal && t.length > 1) {
+          // People rarely miss a surname's first letter: "Ross" is not a typo for Moss.
+          if (lastTyped[0] !== lastReal[0]) continue;
+          const sb = surnameBudget(lastReal.length);
+          if (distance(lastTyped, lastReal, sb) > sb) continue;
+        }
+        found.push({ cand, d, best, fits: ids.some((id) => prompt.valid.has(id)) });
       }
     }
-    found.sort((a, b) => a.d - b.d || a.best - b.best);
-    if (found.length && found[0].d === 1 && (found.length === 1 || found[1].d > 1)) {
-      const ids = db.byKey.get(found[0].cand);
-      return resolve(ids, db.P.name[Math.min(...ids)]);
-    }
-    const suggestions = [...new Set(found.slice(0, 4).map((f) => db.P.name[f.best]))].slice(0, 3);
-    return { kind: "unknown", suggestions };
-  }
-
-  // Name search for the guess box. Every typed word must start a word of the name (or an alias), in
-  // order, with 3+ letters of the surname: "pat mah" finds Patrick Mahomes, "mike will" finds Michael Williams. Searches every player,
-  // not just the prompt's answers, so the list never gives away who fits. Best-known names first.
-  const SEARCH_MIN_CHARS = 3;
-  function wordMatch(q, w) {
-    return w.startsWith(q) || (CANON_FIRST.has(q) && CANON_FIRST.get(q) === CANON_FIRST.get(w));
-  }
-  function search(db, input, limit = 6) {
-    const q = tokens(input);
-    if (q.join("").length < SEARCH_MIN_CHARS) return [];
-    const whole = q.join(" ");
-    // Exact name or nickname first, then the real name, then aliases (birth names, middle names).
-    const buckets = [[], [], []];
-    const seen = new Set();
-    for (let id = 0; id < db.count; id++) {
-      let best = 3;
-      db.words[id].forEach((w, k) => {
-        let i = 0;
-        let surname = false; // typed 3+ letters of a word after the first name
-        for (let j = 0; j < w.length && i < q.length; j++) {
-          if (!wordMatch(q[i], w[j])) continue;
-          // Real name: any word after the first (Smith-Njigba is two words). Alias: only its last
-          // word, since aliases carry middle names (Plaxico Antonio Burress).
-          if ((k === 0 ? j > 0 : j === w.length - 1) && q[i].length >= SEARCH_MIN_CHARS) surname = true;
-          i++;
-        }
-        if (i < q.length) return;
-        const exact = w.join(" ") === whole;
-        // A first name alone ("antonio", "antonio b") would list answers to "Name a player named
-        // Antonio" for free. The list finishes names you already have, so it waits for the surname.
-        if (!exact && !surname) return;
-        best = Math.min(best, exact ? 0 : k === 0 ? 1 : 2);
-      });
-      if (best === 3) continue;
-      if (seen.has(db.key[id])) continue; // same name (Mike = Michael), same score: list it once
-      seen.add(db.key[id]);
-      buckets[best].push(id);
-      if (buckets[0].length + buckets[1].length >= limit) break; // ids ascend by fame, so later ones rank lower
-    }
-    return buckets.flat().slice(0, limit);
+    if (!found.length) return { kind: "unknown" };
+    // Closest spelling wins; on a tie, give the guesser the player who fits, then the best known.
+    found.sort((a, b) => a.d - b.d || b.fits - a.fits || a.best - b.best);
+    const ids = db.byKey.get(found[0].cand);
+    return resolve(ids, db.P.name[Math.min(...ids)]);
   }
 
   // Examples for the post-play board: the most famous names in each tier.
@@ -529,7 +497,7 @@
 
   const api = {
     PLAYS_PER_DAY, PLAY_SECONDS, LAUNCH, TIERS, TD_YARDS, CATALOG, INTRO_EXAMPLE,
-    normalize, nameKey, distance, createDB, buildPrompt, puzzleFor, judge, search, scoreOf, boardOf, rng,
+    normalize, nameKey, distance, createDB, buildPrompt, puzzleFor, judge, scoreOf, boardOf, rng,
     easternDate, puzzleNumber, dateForPuzzle, secondsToMidnightEastern, summarize, playEmoji, shareText,
   };
   if (isNode) module.exports = api;

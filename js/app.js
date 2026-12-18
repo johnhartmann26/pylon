@@ -152,10 +152,8 @@
         <p class="meta">${fmt(p.size)} answers · ${fmt(p.counts[5])} deep balls</p>
         <form id="guess" autocomplete="off">
           <label class="sr" for="g">Player name</label>
-          <input id="g" name="g" type="text" autocapitalize="words" spellcheck="false" enterkeyhint="go" placeholder="Type a name"
-            role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="ac">
+          <input id="g" name="g" type="text" autocapitalize="words" spellcheck="false" enterkeyhint="go" placeholder="First and last name">
           <button class="btn" type="submit">Snap</button>
-          <ul class="ac" id="ac" role="listbox" aria-label="Players" hidden></ul>
         </form>
         <div class="feedback" id="fb" role="status"></div>
         <p class="misses" id="misses"></p>
@@ -184,86 +182,28 @@
     showMisses();
     input.focus();
 
-    // Name search: matching players from the whole database, best known first. Tap one to snap it.
-    const ac = document.getElementById("ac");
-    let matches = [];
-    let active = -1;
-    const closeList = () => {
-      matches = [];
-      active = -1;
-      ac.hidden = true;
-      ac.innerHTML = "";
-      input.setAttribute("aria-expanded", "false");
-      input.removeAttribute("aria-activedescendant");
-    };
-    const paintList = () => {
-      ac.innerHTML = matches
-        .map((id, i) => `<li role="option" id="ac-${i}" data-i="${i}" aria-selected="${i === active}">${esc(db.P.name[id])}</li>`)
-        .join("");
-      ac.hidden = !matches.length;
-      input.setAttribute("aria-expanded", String(!!matches.length));
-      if (active >= 0) input.setAttribute("aria-activedescendant", `ac-${active}`);
-      else input.removeAttribute("aria-activedescendant");
-    };
-    input.addEventListener("input", () => {
-      matches = DB.search(db, input.value);
-      active = -1;
-      paintList();
-    });
-    input.addEventListener("keydown", (e) => {
-      if (!matches.length) return;
-      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-        e.preventDefault();
-        const step = e.key === "ArrowDown" ? 1 : -1;
-        active = ((active + 1 + step + matches.length + 1) % (matches.length + 1)) - 1; // -1 = back to the typed text
-        paintList();
-      } else if (e.key === "Escape") {
-        closeList();
-      }
-    });
-    input.addEventListener("blur", () => setTimeout(closeList, 150));
-    ac.addEventListener("pointerdown", (e) => e.preventDefault()); // keep the keyboard up on phones
-    ac.addEventListener("click", (e) => {
-      const li = e.target.closest("li");
-      if (!li) return;
-      const name = db.P.name[matches[Number(li.dataset.i)]];
-      input.value = name;
-      submit(name);
-      input.focus();
-    });
-
     function submit(text) {
-      closeList();
       const r = DB.judge(db, p, text);
       if (r.kind === "empty") return;
       if (r.kind === "hit") return finish({ kind: "hit", score: r.score, readAs: r.readAs, shared: r.sharedName });
       const readAs = r.readAs ? `Read as ${esc(r.readAs)}. ` : "";
       if (r.kind === "oneword") {
-        flag(`<p class="fb-line">Add a first name. A last name alone matches too many players.</p>`);
+        flag(`<p class="fb-line">Type a first and last name. One name matches too many players.</p>`);
       } else if (r.kind === "nofit") {
         const shown = r.ids.slice(0, 2);
         flag(`<p class="fb-line"><span class="tag tag-real">Real player</span>${readAs}Doesn't fit this prompt.</p>
           ${shown.map((id) => `<p class="card"><b>${esc(db.P.name[id])}</b> ${esc(db.card(id))}</p>`).join("")}`);
         addMiss(r.readAs || text, "doesn't fit");
       } else {
-        const sugg = r.suggestions.length
-          ? `<p class="sugg">Did you mean ${r.suggestions.map((s) => `<button type="button" class="sugg-btn">${esc(s)}</button>`).join(" ")}</p>`
-          : "";
-        flag(`<p class="fb-line"><span class="tag tag-unknown">Not found</span>No NFL player by that name in the records. Check the spelling.</p>${sugg}`);
+        flag(`<p class="fb-line"><span class="tag tag-unknown">Not found</span>No NFL player by that name, even allowing for typos.</p>`);
         addMiss(text, "not found");
-        fb.querySelectorAll(".sugg-btn").forEach((b) =>
-          b.addEventListener("click", () => {
-            input.value = b.textContent;
-            submit(b.textContent);
-          })
-        );
       }
       input.select();
     }
 
     document.getElementById("guess").addEventListener("submit", (e) => {
       e.preventDefault();
-      submit(active >= 0 ? db.P.name[matches[active]] : input.value.trim());
+      submit(input.value.trim());
     });
     document.getElementById("punt").addEventListener("click", () => finish({ kind: "punt" }));
 
