@@ -28,13 +28,14 @@
   <script src="js/teams.js"></script>
   <script>
     // Player data by edition. A puzzle keeps the data it launched with, so a data update never
-    // changes a day that has already been played. Nos. 1-4 ran on the 2025 data.
+    // changes a day that has already been played. Nos. 1-4 ran on the 2025 data,
+    // Nos. 5-7 on the first 2026 data (young players' readership partly estimated).
     (function () {
       var asked = Number(new URLSearchParams(location.search).get("n"));
       var day = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
       var today = Math.round((Date.parse(day) - Date.parse("2026-12-15")) / 864e5) + 1;
       var n = Number.isInteger(asked) && asked >= 1 && asked <= today ? asked : today;
-      var src = n <= 4 ? "js/players-data-2025.js" : "js/players-data.js";
+      var src = n <= 4 ? "js/players-data-2025.js" : n <= 7 ? "js/players-data-7.js" : "js/players-data.js";
       document.write('<script src="' + src + '"><\/script>');
     })();
   </script>

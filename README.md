@@ -37,7 +37,7 @@ Hand ratings in `tools/familiarity.csv` (1-5) set each player's band. Anyone wit
 
 ## Data editions
 
-A puzzle keeps the player data it launched with. `index.html` loads `js/players-data-2025.js` for Nos. 1-4 and `js/players-data.js` from No. 5 on. To ship a data update without changing a day already in play, freeze the current file under a new name and add a line to that loader.
+A puzzle keeps the player data it launched with. `index.html` loads `js/players-data-2025.js` for Nos. 1-4, `js/players-data-7.js` for Nos. 5-7 and `js/players-data.js` from No. 8 on. To ship a data update without changing a day already in play, freeze the current file under a new name and add a line to that loader.
 
 ## Files
 
