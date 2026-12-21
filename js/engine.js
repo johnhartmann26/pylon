@@ -424,7 +424,7 @@
   }
 
   // Judge a guess. Returns one of:
-  //   { kind: "empty" } | { kind: "oneword" }
+  //   { kind: "empty" } | { kind: "oneword", holders }   holders: players with that last name
   //   { kind: "hit", score, readAs? }        readAs set when a typo was corrected
   //   { kind: "ask", ids }                   not sure who is meant: "Did you mean ...?"
   //   { kind: "nofit", ids }                 real player(s), none fit this prompt
@@ -468,7 +468,7 @@
     // One word only works as an exact nickname ("Sweetness", "Megatron"); surnames alone are too ambiguous.
     if (t.length === 1 && !nicknameIds(db, k)) {
       const ids = nearMisses(db, prompt, t);
-      return ids.length ? { kind: "ask", ids } : { kind: "oneword" };
+      return ids.length ? { kind: "ask", ids } : { kind: "oneword", holders: (db.byLast.get(k) || []).length };
     }
 
     const resolve = (ids, readAs) => {

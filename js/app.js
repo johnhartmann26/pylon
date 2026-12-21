@@ -135,11 +135,30 @@
     renderPlay();
   }
 
-  const secondsLeft = () => Math.max(0, Math.ceil((save.cur.deadline - Date.now()) / 1000));
+  // The clock stops while "Did you mean?" waits for an answer: up to 7 seconds a question, 14 a play.
+  const PAUSE_MS = 7000;
+  const PAUSE_BUDGET_MS = 14000;
+  const BONUS_MS = 5000; // once a play, for a last name too common to mean anyone
+  let pause = null; // { from, ms }
+  const pausedFor = () => (pause ? Math.min(Date.now() - pause.from, pause.ms) : 0);
+  const startPause = () => {
+    pause = { from: Date.now(), ms: Math.max(0, Math.min(PAUSE_MS, PAUSE_BUDGET_MS - (save.cur.paused || 0))) };
+    return pause.ms;
+  };
+  const endPause = () => {
+    if (!pause) return;
+    const ms = pausedFor();
+    pause = null;
+    save.cur.deadline += ms;
+    save.cur.paused = (save.cur.paused || 0) + ms;
+    persist();
+  };
+  const secondsLeft = () => Math.max(0, Math.ceil((save.cur.deadline + pausedFor() - Date.now()) / 1000));
 
   function renderPlay() {
     const { idx } = save.cur;
     const p = prompts[idx];
+    pause = null;
     const secs = secondsLeft();
     if (secs <= 0) return finish({ kind: "time" });
 
@@ -196,32 +215,58 @@
       ac.hidden = !ids.length;
       return ids;
     };
-    // "Did you mean?" waits for an answer: Enter again takes a lone suggestion, a tap takes any,
-    // typing on drops the question. Asking is never a miss.
+    // "Did you mean?" takes the place of the input and stops the clock. The input keeps focus
+    // underneath, so Enter says yes, a number picks from a list, and typing on starts a new guess.
+    const form = document.getElementById("guess");
     let asked = [];
     let askedAt = 0;
     const ask = (ids) => {
       asked = ids;
       askedAt = Date.now();
+      const ms = startPause();
+      tick();
+      const many = ids.length > 1;
+      form.classList.add("asking");
       fb.classList.remove("shake");
-      fb.innerHTML = `<p class="fb-line">${ids.length > 1 ? "Did you mean one of these?" : "Did you mean"}</p>
-        <div class="ask">${ids.map((id) => `<button type="button" data-id="${id}">${esc(db.P.name[id])}${ids.length > 1 ? "" : "?"}</button>`).join("")}</div>
-        ${ids.length > 1 ? "" : `<p class="ask-hint">Snap again to play him.</p>`}`;
+      fb.innerHTML = `<div class="ask" role="group" aria-label="Did you mean?">
+          <p class="ask-q">Did you mean</p>
+          ${ids.map((id, i) => `<button type="button" class="ask-yes" data-id="${id}">${many ? "" : "Yes, "}${esc(db.P.name[id])}<kbd>${many ? i + 1 : "Enter"}</kbd></button>`).join("")}
+          <button type="button" class="ask-no">${many ? "None of these" : "No, try again"}</button>
+          ${ms ? `<div class="drain"><i style="animation-duration:${ms}ms"></i></div>` : ""}
+        </div>`;
+      input.select();
     };
     const unask = () => {
-      if (asked.length) fb.innerHTML = "";
+      if (!asked.length) return;
       asked = [];
+      endPause();
+      form.classList.remove("asking");
+      fb.innerHTML = "";
     };
-    fb.addEventListener("pointerdown", (e) => { if (e.target.closest(".ask")) e.preventDefault(); });
+    const playAsked = (id) => {
+      unask();
+      submit(db.P.name[id]);
+    };
+    fb.addEventListener("pointerdown", (e) => { if (e.target.closest(".ask")) e.preventDefault(); }); // keep the keyboard up
     fb.addEventListener("click", (e) => {
       const b = e.target.closest(".ask button");
       if (!b) return;
-      asked = [];
-      input.value = db.P.name[b.dataset.id];
-      submit(input.value);
+      if (b.dataset.id) return playAsked(Number(b.dataset.id));
+      unask();
+      input.value = "";
       input.focus();
     });
-    input.addEventListener("input", () => { unask(); showList(); });
+    input.addEventListener("keydown", (e) => {
+      if (e.key !== "Escape" || !asked.length) return;
+      unask();
+      input.value = "";
+    });
+    input.addEventListener("input", () => {
+      const pick = asked.length > 1 && /^[1-9]$/.test(input.value) ? asked[input.value - 1] : undefined;
+      if (pick !== undefined) return playAsked(pick);
+      unask();
+      showList();
+    });
     ac.addEventListener("pointerdown", (e) => e.preventDefault()); // keep the keyboard up on phones
     ac.addEventListener("click", (e) => {
       const b = e.target.closest("button");
@@ -238,17 +283,18 @@
       closeList();
       const r = DB.judge(db, p, text);
       if (r.kind === "empty") return;
-      if (r.kind === "ask") {
-        ask(r.ids);
-        return input.select();
-      }
+      if (r.kind === "ask") return ask(r.ids);
       if (r.kind === "hit") return finish({ kind: "hit", score: r.score, readAs: r.readAs, shared: r.sharedName });
-      asked = [];
       const readAs = r.readAs ? `Read as ${esc(r.readAs)}. ` : "";
       if (r.kind === "oneword") {
-        flag(p.aboutLast
-          ? `<p class="fb-line">Type the first name too. This play is about last names.</p>`
-          : `<p class="fb-line">Type a first and last name. One name matches too many players.</p>`);
+        const bonus = r.holders > 1 && !save.cur.bonus;
+        if (bonus) {
+          save.cur.bonus = true;
+          save.cur.deadline += BONUS_MS;
+          persist();
+          tick();
+        }
+        flag(`<p class="fb-line">${r.holders > 1 ? `${fmt(r.holders)} players have that last name. Type the first name too.` : "Type a first and last name."}${bonus ? ` <b class="bonus">+5 seconds</b>` : ""}</p>`);
       } else if (r.kind === "nofit") {
         const shown = r.ids.slice(0, 2);
         flag(`<p class="fb-line"><span class="tag tag-real">Real player</span>${readAs}Doesn't fit this prompt.</p>
@@ -258,34 +304,42 @@
         flag(`<p class="fb-line"><span class="tag tag-unknown">Not found</span>No NFL player by that name, even allowing for typos.</p>`);
         addMiss(text, "not found");
       }
-      input.select();
+      input.value = "";
     }
 
-    document.getElementById("guess").addEventListener("submit", (e) => {
+    form.addEventListener("submit", (e) => {
       e.preventDefault();
-      if (asked.length === 1) {
-        if (Date.now() - askedAt < 300) return; // a double-tapped Enter is not an answer
-        const name = db.P.name[asked[0]];
-        asked = [];
-        input.value = name;
-        return submit(name);
+      if (asked.length) {
+        // A double-tapped Enter is not an answer, and a list needs a pick.
+        if (asked.length === 1 && Date.now() - askedAt >= 300) playAsked(asked[0]);
+        return;
       }
       submit(input.value.trim());
     });
     document.getElementById("punt").addEventListener("click", () => finish({ kind: "punt" }));
 
-    stopTimer();
-    timer = setInterval(() => {
+    const tick = () => {
       const s = secondsLeft();
       const el = document.getElementById("clock");
       if (el) {
         el.textContent = clock(s);
         el.classList.toggle("late", s <= 10);
+        el.classList.toggle("held", !!pause && pausedFor() < pause.ms);
       }
-      if (s <= 0) finish({ kind: "time" });
-    }, 250);
-  }
+      if (s <= 0) timeUp();
+    };
+    // Time's up: a finished name still in the box counts.
+    const timeUp = () => {
+      const listed = [...ac.querySelectorAll("button")];
+      const text = listed.length === 1 ? listed[0].textContent : input.value;
+      const r = asked.length ? { kind: "time" } : DB.judge(db, p, text);
+      if (r.kind === "hit") return finish({ kind: "hit", score: r.score, readAs: r.readAs, shared: r.sharedName });
+      finish({ kind: "time" });
+    };
 
+    stopTimer();
+    timer = setInterval(tick, 250);
+  }
   function finish(result) {
     stopTimer();
     if (!save.cur) return;

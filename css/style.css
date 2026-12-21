@@ -412,18 +412,34 @@ a { color: inherit; }
 .feedback { color: var(--ink); font-weight: 500; }
 .feedback p { margin: 0 0 4px; }
 .fb-line { font-weight: 600; }
-.ask { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+#guess.asking { position: absolute; opacity: 0; pointer-events: none; }
+.ask { display: grid; gap: 10px; margin-top: 18px; }
+.feedback .ask-q { margin: 0; color: var(--amber); font: 800 20px/1 var(--display); text-transform: uppercase; letter-spacing: 0.06em; }
 .ask button {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  width: 100%;
+  min-height: 56px;
   padding: 10px 16px;
   border: 0;
   border-radius: 2px;
-  background: var(--ink);
-  color: #141008;
-  font: 600 19px/1.2 var(--body);
+  font: 600 22px/1.15 var(--body);
+  text-align: left;
   cursor: pointer;
 }
-.ask button:hover, .ask button:focus-visible { background: var(--amber); outline: none; }
-.feedback .ask-hint { margin-top: 8px; color: var(--dim); font-size: 15px; }
+.ask-yes { background: var(--amber); color: #141008; }
+.ask-yes:hover { filter: brightness(1.08); }
+.ask button.ask-no { min-height: 48px; background: none; box-shadow: inset 0 0 0 2px var(--rule); color: var(--ink); font-size: 18px; }
+.ask-no:hover { box-shadow: inset 0 0 0 2px var(--dim); }
+.ask button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.ask kbd { display: none; font: 600 14px/1 var(--body); opacity: 0.65; }
+@media (hover: hover) { .ask kbd { display: inline; } }
+.drain { height: 6px; margin-bottom: 8px; background: var(--rule); }
+.drain i { display: block; height: 100%; background: var(--amber); transform-origin: left; animation: drain linear forwards; }
+@keyframes drain { to { transform: scaleX(0); } }
+#clock.held { opacity: 0.45; }
+.bonus { color: var(--amber); }
 .tag {
   display: inline-block;
   font: 800 12px/1 var(--display);

@@ -212,18 +212,25 @@ test("suggestions only appear once the guess and its surname are each ~85% of a 
   assert.deepEqual(names("christian mccaffery"), ["Christian McCaffrey"]);
   assert.deepEqual(names("jamar chase"), ["Ja'Marr Chase"]);
   assert.deepEqual(names("megatron"), ["Calvin Johnson"]);
-  // No first-name prompt can be browsed: first name plus up to two letters never lists anyone.
-  for (const s of E.CATALOG.people(db)) {
-    const m = s.q.match(/named (\w+)/);
-    if (!m) continue;
+});
+
+// No first-name prompt can be browsed: first name plus up to two letters never lists anyone.
+// Slow, so it is cut into independent quarters that can run side by side.
+function browseCheck(part) {
+  const names = (q) => E.suggest(db, q).map((id) => P.name[id]);
+  const named = E.CATALOG.people(db).map((s) => (s.q.match(/named (\w+)/) || [])[1]).filter(Boolean);
+  for (const n of named.filter((_, i) => i % 4 === part)) {
     // Exact nicknames ("Jimmy G") are names in their own right, not browsing.
     const browse = (q) => (db.byKey.has(E.nameKey(q)) ? [] : names(q));
     for (const c of "abcdefghijklmnopqrstuvwxyz") {
-      assert.deepEqual(browse(`${m[1]} ${c}`), [], `${m[1]} ${c}`);
-      assert.deepEqual(browse(`${m[1]} ${c}a`).concat(browse(`${m[1]} ${c}o`)), [], `${m[1]} ${c}?`);
+      for (const q of [`${n} ${c}`, `${n} ${c}a`, `${n} ${c}o`]) assert.deepEqual(browse(q), [], q);
     }
   }
-});
+}
+test("first names cannot be browsed, part 1", () => browseCheck(0));
+test("first names cannot be browsed, part 2", () => browseCheck(1));
+test("first names cannot be browsed, part 3", () => browseCheck(2));
+test("first names cannot be browsed, part 4", () => browseCheck(3));
 
 test("a last name on its own offers the known players, never answers to fish for", () => {
   const names = (q, p) => E.suggest(db, q, p).map((id) => P.name[id]);
