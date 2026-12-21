@@ -266,7 +266,7 @@
         const canon = CANON_FIRST.get(f.toLowerCase()) || f.toLowerCase();
         const group = NICKNAMES.find((g) => g[0] === canon);
         const note = group ? `Any form counts: ${group.map((g) => g[0].toUpperCase() + g.slice(1)).join(", ")}.` : "";
-        return { id: `named-${canon}`, q: `Name an NFL player named ${f}.`, note, test: (db, id) => db.first[id] === canon };
+        return { id: `named-${canon}`, named: canon, q: `Name an NFL player named ${f}.`, note, test: (db, id) => db.first[id] === canon };
       }),
       ...db.P.colleges.slice(0, 40).map((c) => ({
         id: `college-${normalize(c).replace(/ /g, "-")}`, q: `Name an NFL player who went to ${c}.`, note: "College data covers most players since the 1970s.", test: (db, id) => db.college(id) === c,
@@ -543,6 +543,8 @@
   function nearMisses(db, prompt, t, limit = 3) {
     const bareSurname = t.length === 1;
     if (bareSurname && prompt.aboutLast) return [];
+    // "terry" on "Name a player named Terry" repeats the question; it is not a guess at a surname.
+    if (bareSurname && prompt.named === (CANON_FIRST.get(t[0]) || t[0])) return [];
     const exact = surnameMatches(db, prompt, t, limit);
     if (exact.length) return exact;
     const first = bareSurname ? "" : t[0];
@@ -582,6 +584,7 @@
   // 2 or higher are offered (so never a deep ball; that takes the full name), and it is off for
   // prompts about the last name itself, where typing "swift" would hand over an animal.
   const SURNAME_MAX_SHARED = 50;
+  const SURNAME_MATCH = 0.85;
   const SURNAME_MIN_FAME = 200;
   const WRONG_FIRST_MIN_FAME = 300; // "Marcus Sapp" asks about Warren; "Robert Rodriguez" asks about nobody
   function surnameMatches(db, prompt, t, limit) {
@@ -593,7 +596,7 @@
       // Same slack as full names: one wrong letter once a surname has seven.
       let best = Infinity;
       for (const [cand, ids] of db.byLast) {
-        const allowed = Math.floor(cand.length * (1 - SUGGEST_MATCH) + 1e-9);
+        const allowed = Math.floor(cand.length * (1 - SURNAME_MATCH) + 1e-9);
         if (!allowed || cand[0] !== k[0] || Math.abs(cand.length - k.length) > allowed) continue;
         if (distance(k, cand, allowed) <= allowed && ids[0] < best) { best = ids[0]; hit = cand; }
       }
@@ -602,48 +605,6 @@
     const ids = db.byLast.get(hit);
     if (ids.length > SURNAME_MAX_SHARED) return [];
     return ids.filter((id) => db.P.fame[id] >= SURNAME_MIN_FAME).slice(0, limit);
-  }
-
-  // Suggestions while typing appear only once the guess is within 15% of a full name, counting
-  // missing letters and typos alike ("antonio brow" shows Antonio Brown; "antonio bro" shows nothing).
-  // By then the guesser already knows the name, so the list confirms it and never feeds answers.
-  const SUGGEST_MATCH = 0.85;
-  function suggest(db, input, prompt = null, limit = 3) {
-    const t = tokens(input);
-    if (!t.length) return [];
-    const k = nameKey(input);
-    if (t.length < 2 && nicknameIds(db, k)) return [Math.min(...db.byKey.get(k))]; // exact nickname
-    const bySurname = surnameMatches(db, prompt, t, limit);
-    if (t.length < 2 || bySurname.length) return bySurname;
-    const lastTyped = t[t.length - 1];
-    const found = [];
-    const maxLen = Math.floor(k.length / SUGGEST_MATCH) + 1;
-    for (let len = Math.max(1, k.length - 3); len <= maxLen; len++) {
-      const allowed = Math.floor(len * (1 - SUGGEST_MATCH) + 1e-9);
-      for (const cand of db.byLen.get(len) || []) {
-        const d = cand === k ? 0 : distance(k, cand, allowed);
-        if (d > allowed) continue;
-        // The surname has to clear the same bar on its own, so short surnames must be typed in full:
-        // otherwise "tony ba" would already list Tony Bua.
-        const realLast = db.keyLast.get(cand);
-        if (realLast) {
-          if (realLast[0] !== lastTyped[0]) continue;
-          const lastAllowed = Math.floor(realLast.length * (1 - SUGGEST_MATCH) + 1e-9);
-          if (distance(lastTyped, realLast, lastAllowed) > lastAllowed) continue;
-        }
-        found.push({ best: Math.min(...db.byKey.get(cand)), sim: 1 - d / len });
-      }
-    }
-    found.sort((a, b) => b.sim - a.sim || a.best - b.best);
-    const seen = new Set();
-    const out = [];
-    for (const f of found) {
-      if (seen.has(db.key[f.best])) continue;
-      seen.add(db.key[f.best]);
-      out.push(f.best);
-      if (out.length === limit) break;
-    }
-    return out;
   }
 
   // Examples for the post-play board: the most famous names in each tier.
@@ -695,7 +656,7 @@
 
   const api = {
     PLAYS_PER_DAY, PLAY_SECONDS, LAUNCH, TIERS, TD_YARDS, CATALOG, INTRO_EXAMPLE,
-    normalize, nameKey, distance, createDB, buildPrompt, puzzleFor, judge, suggest, scoreOf, boardOf, rng,
+    normalize, nameKey, distance, createDB, buildPrompt, puzzleFor, judge, scoreOf, boardOf, rng,
     easternDate, puzzleNumber, dateForPuzzle, secondsToMidnightEastern, summarize, playEmoji, shareText,
   };
   if (isNode) module.exports = api;

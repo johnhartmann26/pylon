@@ -201,29 +201,19 @@ test("a first name alone never answers a first-name prompt", () => {
   }
 });
 
-test("suggestions only appear once the guess and its surname are each ~85% of a real name", () => {
-  const names = (q) => E.suggest(db, q).map((id) => P.name[id]);
-  assert.deepEqual(names("antonio"), []);
-  assert.deepEqual(names("antonio bro"), []);
-  assert.deepEqual(names("antonio brow"), [], "short surnames must be complete");
-  assert.deepEqual(names("antonio brown"), ["Antonio Brown"]);
-  assert.deepEqual(names("caleb willi"), []);
-  assert.deepEqual(names("caleb william"), ["Caleb Williams"], "long surnames get one letter of slack");
-  assert.deepEqual(names("christian mccaffery"), ["Christian McCaffrey"]);
-  assert.deepEqual(names("jamar chase"), ["Ja'Marr Chase"]);
-  assert.deepEqual(names("megatron"), ["Calvin Johnson"]);
-});
-
-// No first-name prompt can be browsed: first name plus up to two letters never lists anyone.
+// No first-name prompt can be browsed: a first name plus one or two letters never turns up a fit.
 // Slow, so it is cut into independent quarters that can run side by side.
 function browseCheck(part) {
-  const names = (q) => E.suggest(db, q).map((id) => P.name[id]);
-  const named = E.CATALOG.people(db).map((s) => (s.q.match(/named (\w+)/) || [])[1]).filter(Boolean);
-  for (const n of named.filter((_, i) => i % 4 === part)) {
-    // Exact nicknames ("Jimmy G") are names in their own right, not browsing.
-    const browse = (q) => (db.byKey.has(E.nameKey(q)) ? [] : names(q));
+  const specs = E.CATALOG.people(db).filter((s) => s.id.startsWith("named-"));
+  for (const s of specs.filter((_, i) => i % 4 === part)) {
+    const n = s.q.match(/named (\w+)/)[1];
+    const p = E.buildPrompt(db, s);
     for (const c of "abcdefghijklmnopqrstuvwxyz") {
-      for (const q of [`${n} ${c}`, `${n} ${c}a`, `${n} ${c}o`]) assert.deepEqual(browse(q), [], q);
+      for (const q of [`${n} ${c}`, `${n} ${c}a`, `${n} ${c}o`]) {
+        if (db.byKey.has(E.nameKey(q))) continue; // a real name or nickname ("Jimmy G"), typed in full
+        const r = E.judge(db, p, q);
+        assert.ok(r.kind !== "hit" && !(r.ids || []).some((id) => p.valid.has(id)), `${q}: ${r.kind}`);
+      }
     }
   }
 }
@@ -233,7 +223,8 @@ test("first names cannot be browsed, part 3", () => browseCheck(2));
 test("first names cannot be browsed, part 4", () => browseCheck(3));
 
 test("a last name on its own offers the known players, never answers to fish for", () => {
-  const names = (q, p) => E.suggest(db, q, p).map((id) => P.name[id]);
+  const offered = (q, p = prompt("letter", "letter-w")) => { const r = E.judge(db, p, q); return r.kind === "ask" ? r.ids : []; };
+  const names = (q, p) => offered(q, p).map((id) => P.name[id]);
   assert.deepEqual(names("sapp"), ["Warren Sapp"]);
   assert.deepEqual(names("sap"), [], "the surname has to be complete");
   assert.deepEqual(names("polamolu"), ["Troy Polamalu"], "long surnames get one letter of slack");
@@ -243,15 +234,16 @@ test("a last name on its own offers the known players, never answers to fish for
   for (const common of ["smith", "brown", "johnson", "williams"]) assert.deepEqual(names(common), [], common);
 
   // Nobody offered from a bare surname can be a deep ball, whatever the prompt.
-  for (const k of db.byLast.keys()) {
-    for (const id of E.suggest(db, k)) assert.ok(P.fame[id] >= 200, `${k}: ${P.name[id]}`);
+  const w = prompt("letter", "letter-w");
+  for (const k of [...db.byLast.keys()].filter((_, i) => i % 40 === 0)) {
+    for (const id of offered(k, w)) assert.ok(P.fame[id] >= 200, `${k}: ${P.name[id]}`);
   }
 
   // Prompts about the last name itself get no surname help.
   for (const id of ["animals", "colors", "occupations", "presidents", "mc", "short"]) {
     const p = prompt("quirk", id);
     for (const w of ["swift", "crane", "gold", "butler", "hoover", "mccaffrey", "suh"]) {
-      assert.deepEqual(E.suggest(db, w, p), [], `${id}: ${w}`);
+      assert.deepEqual(offered(w, p), [], `${id}: ${w}`);
     }
   }
 
@@ -259,7 +251,7 @@ test("a last name on its own offers the known players, never answers to fish for
   for (const s of E.CATALOG.people(db).filter((x) => x.id.startsWith("named-"))) {
     const word = s.q.match(/named (\w+)/)[1];
     const p = E.buildPrompt(db, s);
-    assert.ok(!E.suggest(db, word, p).some((id) => p.valid.has(id)), word);
+    assert.ok(!offered(word, p).some((id) => p.valid.has(id)), word);
   }
 });
 

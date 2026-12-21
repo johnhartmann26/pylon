@@ -173,7 +173,6 @@
           <label class="sr" for="g">Player name</label>
           <input id="g" name="g" type="text" autocapitalize="words" spellcheck="false" enterkeyhint="go" placeholder="First and last name">
           <button class="btn" type="submit">Snap</button>
-          <ul class="ac" id="ac" aria-label="Matching players" hidden></ul>
         </form>
         <div class="feedback" id="fb" role="status"></div>
         <p class="misses" id="misses"></p>
@@ -202,19 +201,6 @@
     showMisses();
     input.focus();
 
-    // Once the guess is ~85% of a real name, or a full last name that points to someone known,
-    // show who it means. Tap to snap.
-    const ac = document.getElementById("ac");
-    const closeList = () => {
-      ac.hidden = true;
-      ac.innerHTML = "";
-    };
-    const showList = () => {
-      const ids = DB.suggest(db, input.value, p);
-      ac.innerHTML = ids.map((id) => `<li><button type="button">${esc(db.P.name[id])}</button></li>`).join("");
-      ac.hidden = !ids.length;
-      return ids;
-    };
     // "Did you mean?" takes the place of the input and stops the clock. The input keeps focus
     // underneath, so Enter says yes, a number picks from a list, and typing on starts a new guess.
     const form = document.getElementById("guess");
@@ -265,22 +251,8 @@
       const pick = asked.length > 1 && /^[1-9]$/.test(input.value) ? asked[input.value - 1] : undefined;
       if (pick !== undefined) return playAsked(pick);
       unask();
-      showList();
     });
-    ac.addEventListener("pointerdown", (e) => e.preventDefault()); // keep the keyboard up on phones
-    ac.addEventListener("click", (e) => {
-      const b = e.target.closest("button");
-      if (!b) return;
-      input.value = b.textContent;
-      submit(b.textContent);
-      input.focus();
-    });
-
     function submit(text) {
-      // "sapp" + Enter plays the one name already showing in the list.
-      const listed = [...ac.querySelectorAll("button")];
-      if (listed.length === 1 && !text.includes(" ")) text = listed[0].textContent;
-      closeList();
       const r = DB.judge(db, p, text);
       if (r.kind === "empty") return;
       if (r.kind === "ask") return ask(r.ids);
@@ -330,9 +302,7 @@
     };
     // Time's up: a finished name still in the box counts.
     const timeUp = () => {
-      const listed = [...ac.querySelectorAll("button")];
-      const text = listed.length === 1 ? listed[0].textContent : input.value;
-      const r = asked.length ? { kind: "time" } : DB.judge(db, p, text);
+      const r = asked.length ? { kind: "time" } : DB.judge(db, p, input.value);
       if (r.kind === "hit") return finish({ kind: "hit", score: r.score, readAs: r.readAs, shared: r.sharedName });
       finish({ kind: "time" });
     };

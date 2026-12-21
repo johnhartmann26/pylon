@@ -16,7 +16,7 @@ Every player is **scored before kickoff** by how well known he is, so your yarda
 
 A global cap keeps household names out of the top tiers in huge pools (top 250 players max out at Short gain, top 1,200 at Chunk play, top 4,000 at Explosive). When several players share a name, the name scores as its best-known holder who fits.
 
-A miss always says why: **Real player, doesn't fit** (with his position, teams and years) or **Not found** (with spelling suggestions). One-letter typos are corrected automatically; common nicknames fold together (Mike = Michael, Bill = William).
+A miss always says why: **Real player, doesn't fit** (with his position, teams and years) or **Not found**. One-letter typos are corrected automatically; anything further off, or a last name on its own, gets a "Did you mean?" with the clock stopped. Nothing is suggested while typing; common nicknames fold together (Mike = Michael, Bill = William).
 
 ## Run
 
