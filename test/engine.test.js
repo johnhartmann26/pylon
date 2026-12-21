@@ -40,7 +40,9 @@ test("misses say whether the player is real", () => {
   const unknown = E.judge(db, ravens, "Zxqv Plorbington");
   assert.equal(unknown.kind, "unknown");
 
-  assert.equal(E.judge(db, ravens, "Bradshaw").kind, "oneword");
+  const bare = E.judge(db, ravens, "Bradshaw"); // asks first, whether or not he fits
+  assert.equal(bare.kind, "ask");
+  assert.equal(P.name[bare.ids[0]], "Terry Bradshaw");
   assert.equal(E.judge(db, ravens, "  ").kind, "empty");
 });
 
@@ -59,8 +61,8 @@ test("typos are forgiven, made-up names are not", () => {
   ];
   for (const [p, typed, real] of cases) {
     const r = E.judge(db, p, typed);
-    assert.equal(r.kind, "hit", `${typed}: ${r.kind}`);
-    assert.equal(P.name[r.score.id], real, typed);
+    assert.ok(r.kind === "hit" || r.kind === "ask", `${typed}: ${r.kind}`);
+    assert.equal(P.name[r.kind === "hit" ? r.score.id : r.ids[0]], real, typed);
   }
   // A made-up surname doesn't drift onto a real player.
   const antonio = E.buildPrompt(db, E.CATALOG.people(db).find((s) => s.id === "named-antonio"));
@@ -177,7 +179,7 @@ test("nicknames resolve, including one-word ones", () => {
   assert.equal(who("Mean Joe Greene"), "Joe Greene");
   assert.equal(who("Beast Mode"), "Marshawn Lynch");
   assert.equal(E.judge(db, steelers, "Mean Joe Greene").kind, "hit");
-  assert.equal(E.judge(db, steelers, "Greene").kind, "oneword");
+  assert.equal(E.judge(db, steelers, "Greene").kind, "ask");
 });
 
 test("the how-to-play example lands one name in each tier", () => {
@@ -256,8 +258,38 @@ test("a last name on its own offers the known players, never answers to fish for
 
 test("a bare surname is never scored as an obscure player", () => {
   const w = prompt("letter", "letter-w");
-  for (const q of ["ward", "walker", "warren"]) assert.equal(E.judge(db, w, q).kind, "oneword", q);
-  assert.equal(E.judge(db, prompt("letter", "letter-k"), "king").kind, "oneword");
-  assert.equal(E.judge(db, prompt("letter", "letter-b"), "bradford").kind, "oneword");
+  const notScored = (p, q) => {
+    const r = E.judge(db, p, q);
+    assert.ok(r.kind === "oneword" || r.kind === "ask", `${q}: ${r.kind}`);
+    for (const id of r.ids || []) assert.ok(P.fame[id] >= 200, `${q} offers ${P.name[id]}`);
+  };
+  for (const q of ["ward", "walker", "warren", "goldberg", "louallen"]) notScored(w, q);
+  notScored(prompt("letter", "letter-k"), "king");
+  notScored(prompt("letter", "letter-b"), "bradford");
   assert.equal(E.judge(db, prompt("team", "team-DET"), "megatron").kind, "hit");
+});
+
+test("one letter off plays; further off asks who was meant", () => {
+  const w = prompt("letter", "letter-w");
+  const asked = (q, p = w) => { const r = E.judge(db, p, q); return r.kind === "ask" ? r.ids.map((id) => P.name[id]) : r.kind; };
+  assert.equal(E.judge(db, prompt("team", "team-CLE"), "Baker Mayfeld").kind, "hit");
+  for (const [q, real] of [["Emit Smith", "Emmitt Smith"], ["Ezekial Elliot", "Ezekiel Elliott"], ["farve", "Brett Favre"],
+    ["Ndamakong Soo", "Ndamukong Suh"], ["TJ Houshmanzada", "T.J. Houshmandzadeh"], ["Marcus Sapp", "Warren Sapp"],
+    ["capernick", "Colin Kaepernick"], ["Brian Urlaker", "Brian Urlacher"]]) {
+    assert.equal(asked(q)[0], real, q);
+  }
+  for (const junk of ["Robert Rodriguez", "John Zzyzx", "asdf ghjk", "Joe Biden", "Tua", "antonio", "smith"]) {
+    assert.ok(typeof asked(junk) === "string", `${junk}: ${asked(junk)}`);
+  }
+  // The question about the surname itself is not answered by asking.
+  assert.equal(asked("John Swift", prompt("quirk", "animals")), "unknown");
+  // "Did you mean" can't be used to browse a first name: common surnames rarely turn up someone who fits.
+  const ant = E.buildPrompt(db, E.CATALOG.people(db).find((s) => s.id === "named-antonio"));
+  const common = [...db.byLast].filter(([, v]) => v.length > 25).map(([k]) => k);
+  const leaks = common.filter((l) => { const r = E.judge(db, ant, `Antonio ${l}`); return r.kind === "ask" && r.ids.some((id) => ant.valid.has(id)); });
+  assert.ok(leaks.length <= common.length * 0.05, leaks.join(", "));
+  // Every offered name can be played as written.
+  for (const q of ["farve", "Emit Smith", "TJ Houshmanzada", "Marcus Sapp"]) {
+    for (const id of E.judge(db, w, q).ids) assert.ok(["hit", "nofit"].includes(E.judge(db, w, P.name[id]).kind), P.name[id]);
+  }
 });

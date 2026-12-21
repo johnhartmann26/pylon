@@ -196,7 +196,32 @@
       ac.hidden = !ids.length;
       return ids;
     };
-    input.addEventListener("input", showList);
+    // "Did you mean?" waits for an answer: Enter again takes a lone suggestion, a tap takes any,
+    // typing on drops the question. Asking is never a miss.
+    let asked = [];
+    let askedAt = 0;
+    const ask = (ids) => {
+      asked = ids;
+      askedAt = Date.now();
+      fb.classList.remove("shake");
+      fb.innerHTML = `<p class="fb-line">${ids.length > 1 ? "Did you mean one of these?" : "Did you mean"}</p>
+        <div class="ask">${ids.map((id) => `<button type="button" data-id="${id}">${esc(db.P.name[id])}${ids.length > 1 ? "" : "?"}</button>`).join("")}</div>
+        ${ids.length > 1 ? "" : `<p class="ask-hint">Snap again to play him.</p>`}`;
+    };
+    const unask = () => {
+      if (asked.length) fb.innerHTML = "";
+      asked = [];
+    };
+    fb.addEventListener("pointerdown", (e) => { if (e.target.closest(".ask")) e.preventDefault(); });
+    fb.addEventListener("click", (e) => {
+      const b = e.target.closest(".ask button");
+      if (!b) return;
+      asked = [];
+      input.value = db.P.name[b.dataset.id];
+      submit(input.value);
+      input.focus();
+    });
+    input.addEventListener("input", () => { unask(); showList(); });
     ac.addEventListener("pointerdown", (e) => e.preventDefault()); // keep the keyboard up on phones
     ac.addEventListener("click", (e) => {
       const b = e.target.closest("button");
@@ -207,19 +232,23 @@
     });
 
     function submit(text) {
+      // "sapp" + Enter plays the one name already showing in the list.
+      const listed = [...ac.querySelectorAll("button")];
+      if (listed.length === 1 && !text.includes(" ")) text = listed[0].textContent;
       closeList();
       const r = DB.judge(db, p, text);
       if (r.kind === "empty") return;
+      if (r.kind === "ask") {
+        ask(r.ids);
+        return input.select();
+      }
       if (r.kind === "hit") return finish({ kind: "hit", score: r.score, readAs: r.readAs, shared: r.sharedName });
+      asked = [];
       const readAs = r.readAs ? `Read as ${esc(r.readAs)}. ` : "";
       if (r.kind === "oneword") {
-        const ids = showList();
-        if (ids.length === 1) return submit(db.P.name[ids[0]]); // "sapp" + Enter is the Warren Sapp on screen
-        flag(ids.length
-          ? `<p class="fb-line">Which one? Tap a name, or type the first name too.</p>`
-          : p.aboutLast
-            ? `<p class="fb-line">Type the first name too. This play is about last names.</p>`
-            : `<p class="fb-line">Type a first and last name. One name matches too many players.</p>`);
+        flag(p.aboutLast
+          ? `<p class="fb-line">Type the first name too. This play is about last names.</p>`
+          : `<p class="fb-line">Type a first and last name. One name matches too many players.</p>`);
       } else if (r.kind === "nofit") {
         const shown = r.ids.slice(0, 2);
         flag(`<p class="fb-line"><span class="tag tag-real">Real player</span>${readAs}Doesn't fit this prompt.</p>
@@ -234,6 +263,13 @@
 
     document.getElementById("guess").addEventListener("submit", (e) => {
       e.preventDefault();
+      if (asked.length === 1) {
+        if (Date.now() - askedAt < 300) return; // a double-tapped Enter is not an answer
+        const name = db.P.name[asked[0]];
+        asked = [];
+        input.value = name;
+        return submit(name);
+      }
       submit(input.value.trim());
     });
     document.getElementById("punt").addEventListener("click", () => finish({ kind: "punt" }));

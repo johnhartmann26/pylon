@@ -412,6 +412,18 @@ a { color: inherit; }
 .feedback { color: var(--ink); font-weight: 500; }
 .feedback p { margin: 0 0 4px; }
 .fb-line { font-weight: 600; }
+.ask { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.ask button {
+  padding: 10px 16px;
+  border: 0;
+  border-radius: 2px;
+  background: var(--ink);
+  color: #141008;
+  font: 600 19px/1.2 var(--body);
+  cursor: pointer;
+}
+.ask button:hover, .ask button:focus-visible { background: var(--amber); outline: none; }
+.feedback .ask-hint { margin-top: 8px; color: var(--dim); font-size: 15px; }
 .tag {
   display: inline-block;
   font: 800 12px/1 var(--display);

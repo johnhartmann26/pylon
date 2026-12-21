@@ -77,7 +77,7 @@
     ["phillip", "philip", "phil"], ["terrence", "terrance", "terry"], ["walter", "walt"], ["vincent", "vince"],
     ["frank", "francis", "frankie"], ["louis", "lou", "louie"], ["peter", "pete"], ["randall", "randy"],
     ["bradley", "brad"], ["cameron", "cam"], ["mitchell", "mitch"], ["stanley", "stan"], ["dennis", "denny"],
-    ["kristopher", "kris"], ["leonard", "lenny"], ["victor", "vic"], ["calvin", "cal"],
+    ["kristopher", "kris"], ["leonard", "lenny"], ["victor", "vic"], ["calvin", "cal"], ["ceedee", "cd"],
   ];
   const CANON_FIRST = new Map();
   for (const group of NICKNAMES) for (const n of group) CANON_FIRST.set(n, group[0]);
@@ -426,6 +426,7 @@
   // Judge a guess. Returns one of:
   //   { kind: "empty" } | { kind: "oneword" }
   //   { kind: "hit", score, readAs? }        readAs set when a typo was corrected
+  //   { kind: "ask", ids }                   not sure who is meant: "Did you mean ...?"
   //   { kind: "nofit", ids }                 real player(s), none fit this prompt
   //   { kind: "unknown" }                    no player by that name, even allowing for typos
   // Each part of a corrected name has to be a plausible typo of the real part, not just the whole:
@@ -465,7 +466,10 @@
     if (!t.length) return { kind: "empty" };
     const k = nameKey(input);
     // One word only works as an exact nickname ("Sweetness", "Megatron"); surnames alone are too ambiguous.
-    if (t.length === 1 && !nicknameIds(db, k)) return { kind: "oneword" };
+    if (t.length === 1 && !nicknameIds(db, k)) {
+      const ids = nearMisses(db, prompt, t);
+      return ids.length ? { kind: "ask", ids } : { kind: "oneword" };
+    }
 
     const resolve = (ids, readAs) => {
       const valid = ids.filter((id) => prompt.valid.has(id));
@@ -487,15 +491,90 @@
         if (d > budget) continue;
         const ids = db.byKey.get(cand);
         const best = Math.min(...ids);
-        if (t.length > 1 && !nameParts(t, cand)) continue;
+        // Players listed without a first name ("? Rice") only count when typed exactly.
+        if (!db.keyLast.has(cand) || !nameParts(t, cand)) continue;
         found.push({ cand, d, best, fits: ids.some((id) => prompt.valid.has(id)) });
       }
     }
-    if (!found.length) return { kind: "unknown" };
+    if (!found.length) {
+      const ids = nearMisses(db, prompt, t);
+      return ids.length ? { kind: "ask", ids } : { kind: "unknown" };
+    }
     // Closest spelling wins; on a tie, give the guesser the player who fits, then the best known.
     found.sort((a, b) => a.d - b.d || b.fits - a.fits || a.best - b.best);
+    // One letter off is played as typed. Anything further is a question, not a decision.
+    if (found[0].d > 1) {
+      const closest = found.reduce((a, b) => (b.d < a.d || (b.d === a.d && b.best < a.best) ? b : a)).best;
+      const others = nearMisses(db, prompt, t).filter((id) => db.key[id] !== db.key[closest]);
+      return { kind: "ask", ids: [closest, ...others].slice(0, 3) };
+    }
     const ids = db.byKey.get(found[0].cand);
     return resolve(ids, db.P.name[Math.min(...ids)]);
+  }
+
+  // "Did you mean?" for guesses too far off to correct silently. Compares first and last name
+  // separately, by spelling and by sound ("Soo" / "Suh"). Only players rated 2 or higher are offered,
+  // so a made-up name can't fish out a deep ball.
+  const sound = (w) => w
+    .replace(/ph/g, "f").replace(/ck|q/g, "k").replace(/c(?=[eiy])/g, "s").replace(/c(?!h)/g, "k")
+    .replace(/[zx]/g, "s").replace(/w/g, "u").replace(/(.)h/g, "$1").replace(/[aeiouy]+/g, "a").replace(/(.)\1+/g, "$1");
+  const alike = (a, b) => 1 - distance(a, b, 99) / Math.max(a.length, b.length);
+  function likeness(a, b) {
+    if (a === b) return 1;
+    const spelled = alike(a, b);
+    return Math.max(spelled, (spelled + alike(sound(a), sound(b))) / 2);
+  }
+  const namesCache = new WeakMap();
+  function knownNames(db) {
+    if (!namesCache.has(db)) {
+      const out = [];
+      for (let id = 0; id < db.count; id++) {
+        if (db.P.fame[id] < SURNAME_MIN_FAME) continue;
+        for (const n of [db.P.name[id], ...(db.P.alt[id] || [])]) {
+          const t = tokens(n);
+          if (t.length > 1) out.push({ id, first: t[0], last: t.slice(1).join("") });
+          if (t.length > 2 && !PARTICLES.has(t[t.length - 2])) out.push({ id, first: t[0], last: t[t.length - 1] });
+        }
+      }
+      namesCache.set(db, out);
+    }
+    return namesCache.get(db);
+  }
+  function nearMisses(db, prompt, t, limit = 3) {
+    const bareSurname = t.length === 1;
+    if (bareSurname && prompt.aboutLast) return [];
+    const exact = surnameMatches(db, prompt, t, limit);
+    if (exact.length) return exact;
+    const first = bareSurname ? "" : t[0];
+    const last = bareSurname ? t[0] : t.slice(1).join("");
+    if (last.length < 3) return [];
+    const canon = (f) => CANON_FIRST.get(f) || f;
+    const holders = (l) => (db.byLast.get(l) || []).length;
+    if (bareSurname && holders(last) > SURNAME_MAX_SHARED) return []; // "smith" is not a typo of anything
+    const common = (n) => Math.max(holders(n.last), holders(db.last[n.id])) > SURNAME_MAX_SHARED;
+    const best = new Map();
+    for (const n of knownNames(db)) {
+      if (n.last[0] !== last[0] && sound(n.last)[0] !== sound(last)[0]) continue;
+      const l = likeness(last, n.last);
+      if (l < 0.6) continue;
+      let score;
+      if (bareSurname) {
+        if (last.length < 5 || l < 0.8 || common(n)) continue;
+        score = l;
+      } else {
+        const f = canon(first) === canon(n.first) ? 1 : likeness(first, n.first);
+        // Right surname, wrong first name: fine to ask, unless the surname is the whole question
+        // or too common to mean anyone in particular.
+        const rareLast = l === 1 && !prompt.aboutLast && db.P.fame[n.id] >= WRONG_FIRST_MIN_FAME && !common(n);
+        const longFirst = first.length >= 6 && f >= 0.85; // "Ndamakong Soo"
+        if (!(rareLast || (longFirst && l >= 0.65) || (f >= 0.6 && l >= 0.7))) continue;
+        score = l + f;
+      }
+      if (score > (best.get(n.id) || 0)) best.set(n.id, score);
+    }
+    const ranked = [...best].sort((a, b) => b[1] - a[1] || a[0] - b[0]);
+    // Drop stragglers: with a clear front-runner, don't pad the list.
+    return ranked.filter(([, sc]) => sc >= ranked[0][1] - 0.25).slice(0, limit).map(([id]) => id);
   }
 
   // A last name on its own ("sapp") offers the players people mean by it. Three limits keep it from
@@ -504,6 +583,7 @@
   // prompts about the last name itself, where typing "swift" would hand over an animal.
   const SURNAME_MAX_SHARED = 50;
   const SURNAME_MIN_FAME = 200;
+  const WRONG_FIRST_MIN_FAME = 300; // "Marcus Sapp" asks about Warren; "Robert Rodriguez" asks about nobody
   function surnameMatches(db, prompt, t, limit) {
     if (prompt && prompt.aboutLast) return [];
     if (t.length > 2 || (t.length === 2 && !PARTICLES.has(t[0]))) return [];
