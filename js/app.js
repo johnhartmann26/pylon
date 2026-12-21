@@ -183,17 +183,20 @@
     showMisses();
     input.focus();
 
-    // Once the guess is ~85% of a real name, show who it will be read as. Tap to snap.
+    // Once the guess is ~85% of a real name, or a full last name that points to someone known,
+    // show who it means. Tap to snap.
     const ac = document.getElementById("ac");
     const closeList = () => {
       ac.hidden = true;
       ac.innerHTML = "";
     };
-    input.addEventListener("input", () => {
-      const ids = DB.suggest(db, input.value);
+    const showList = () => {
+      const ids = DB.suggest(db, input.value, p);
       ac.innerHTML = ids.map((id) => `<li><button type="button">${esc(db.P.name[id])}</button></li>`).join("");
       ac.hidden = !ids.length;
-    });
+      return ids;
+    };
+    input.addEventListener("input", showList);
     ac.addEventListener("pointerdown", (e) => e.preventDefault()); // keep the keyboard up on phones
     ac.addEventListener("click", (e) => {
       const b = e.target.closest("button");
@@ -210,7 +213,13 @@
       if (r.kind === "hit") return finish({ kind: "hit", score: r.score, readAs: r.readAs, shared: r.sharedName });
       const readAs = r.readAs ? `Read as ${esc(r.readAs)}. ` : "";
       if (r.kind === "oneword") {
-        flag(`<p class="fb-line">Type a first and last name. One name matches too many players.</p>`);
+        const ids = showList();
+        if (ids.length === 1) return submit(db.P.name[ids[0]]); // "sapp" + Enter is the Warren Sapp on screen
+        flag(ids.length
+          ? `<p class="fb-line">Which one? Tap a name, or type the first name too.</p>`
+          : p.aboutLast
+            ? `<p class="fb-line">Type the first name too. This play is about last names.</p>`
+            : `<p class="fb-line">Type a first and last name. One name matches too many players.</p>`);
       } else if (r.kind === "nofit") {
         const shown = r.ids.slice(0, 2);
         flag(`<p class="fb-line"><span class="tag tag-real">Real player</span>${readAs}Doesn't fit this prompt.</p>

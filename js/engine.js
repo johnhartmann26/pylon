@@ -121,6 +121,8 @@
 
   // ---------------------------------------------------------------- player database
 
+  const PARTICLES = new Set(["st", "van", "von", "der", "de", "del", "la", "le", "da", "di", "du"]);
+
   function createDB(P) {
     const count = P.name.length;
     const byKey = new Map();
@@ -153,6 +155,18 @@
         add(at.join(""), id, al, at[0]);
       }
     }
+    // Surname -> players, most famous first. "St. Brown" and "Van Noy" are filed under both words.
+    const byLast = new Map();
+    for (let id = 0; id < count; id++) {
+      const t = tokens(P.name[id]);
+      if (t.length < 2) continue;
+      const keys = [last[id]];
+      if (t.length > 2 && PARTICLES.has(t[t.length - 2])) keys.push(t.slice(-2).join(""));
+      for (const k of keys) {
+        if (!byLast.has(k)) byLast.set(k, []);
+        byLast.get(k).push(id);
+      }
+    }
     // Keys bucketed by length make the typo search cheap.
     const byLen = new Map();
     for (const k of byKey.keys()) {
@@ -167,6 +181,7 @@
       keyLast,
       keyFirst,
       byLen,
+      byLast,
       norm, last, first, key,
       // Data is sorted by fame, so id doubles as global fame rank.
       fameRank: (id) => id,
@@ -261,14 +276,14 @@
       id: `decade-${d}-${p}`, q: `Name a ${label} who played in the ${d}s.`, test: (db, id) => db.P.pos[id] === p && db.P.y0[id] <= d + 9 && db.P.y1[id] >= d,
     }))),
     quirk: () => [
-      { id: "presidents", q: "Name an NFL player who shares a last name with a U.S. president.", test: (db, id) => PRESIDENTS.includes(db.last[id]) || db.norm[id].endsWith(" van buren") },
-      { id: "colors", q: "Name an NFL player whose last name is a color.", note: "Black, Blue, Brown, Gold, Gray, Green, Orange, Red, Silver, White and the like.", test: lastIn(COLORS) },
-      { id: "occupations", q: "Name an NFL player whose last name is a job.", note: "Baker, Butler, Carpenter, Cooper, Fisher, Hunter, Mason, Miller, Smith, Taylor, Walker and the like.", test: lastIn(OCCUPATIONS) },
-      { id: "animals", q: "Name an NFL player whose last name is an animal.", note: "Fox, Lamb, Hawk, Bird, Crow, Bass, Buck, Bull and the like.", test: lastIn(ANIMALS) },
+      { id: "presidents", aboutLast: true, q: "Name an NFL player who shares a last name with a U.S. president.", test: (db, id) => PRESIDENTS.includes(db.last[id]) || db.norm[id].endsWith(" van buren") },
+      { id: "colors", aboutLast: true, q: "Name an NFL player whose last name is a color.", note: "Black, Blue, Brown, Gold, Gray, Green, Orange, Red, Silver, White and the like.", test: lastIn(COLORS) },
+      { id: "occupations", aboutLast: true, q: "Name an NFL player whose last name is a job.", note: "Baker, Butler, Carpenter, Cooper, Fisher, Hunter, Mason, Miller, Smith, Taylor, Walker and the like.", test: lastIn(OCCUPATIONS) },
+      { id: "animals", aboutLast: true, q: "Name an NFL player whose last name is an animal.", note: "Fox, Lamb, Hawk, Bird, Crow, Bass, Buck, Bull and the like.", test: lastIn(ANIMALS) },
       { id: "initials", q: "Name an NFL player whose first and last names start with the same letter.", note: "Like Brandon Bolden.", test: (db, id) => db.last[id] !== "" && db.norm[id][0] === db.last[id][0] },
       ...INITIALS.map((L) => ({ id: `initials-${L}`, q: `Name an NFL player with the initials ${L}.${L}.`, test: (db, id) => db.last[id] !== "" && db.norm[id][0] === L.toLowerCase() && db.last[id][0] === L.toLowerCase() })),
-      { id: "mc", q: "Name an NFL player whose last name starts with Mc.", test: (db, id) => db.last[id].startsWith("mc") },
-      { id: "short", q: "Name an NFL player whose last name has three letters or fewer.", test: (db, id) => db.last[id].length > 0 && db.last[id].length <= 3 },
+      { id: "mc", aboutLast: true, q: "Name an NFL player whose last name starts with Mc.", test: (db, id) => db.last[id].startsWith("mc") },
+      { id: "short", aboutLast: true, q: "Name an NFL player whose last name has three letters or fewer.", test: (db, id) => db.last[id].length > 0 && db.last[id].length <= 3 },
       { id: "long", q: "Name an NFL player whose last name has 11 or more letters.", test: (db, id) => db.last[id].length >= 11 },
       { id: "hyphen", q: "Name an NFL player with a hyphen in his name.", test: (db, id) => db.P.name[id].includes("-") },
       { id: "suffix", q: "Name an NFL player who goes by Jr., II, III or IV.", test: (db, id) => /,?\s(jr\.?|ii|iii|iv)$/i.test(db.P.name[id]) },
@@ -433,13 +448,24 @@
     return true;
   }
 
+  // One word counts as a player only when it is his nickname. A word that is also a surname belongs
+  // to the best-known holder of that surname, so "Ward" is not the 1920s player listed as "? Ward",
+  // "Walker" is not Rick Walker by way of an alias, and "Bradford" is not Brad Ford.
+  function nicknameIds(db, k) {
+    const ids = db.byKey.get(k);
+    if (!ids) return null;
+    if (!db.byLast.has(k)) return ids;
+    const best = Math.min(...ids);
+    return !db.keyLast.has(k) && db.last[best] !== k && best < db.byLast.get(k)[0] ? ids : null;
+  }
+
   function judge(db, prompt, input) {
     const nameParts = (t, cand) => partsMatch(db, t, cand);
     const t = tokens(input);
     if (!t.length) return { kind: "empty" };
     const k = nameKey(input);
     // One word only works as an exact nickname ("Sweetness", "Megatron"); surnames alone are too ambiguous.
-    if (t.length === 1 && !db.byKey.has(k)) return { kind: "oneword" };
+    if (t.length === 1 && !nicknameIds(db, k)) return { kind: "oneword" };
 
     const resolve = (ids, readAs) => {
       const valid = ids.filter((id) => prompt.valid.has(id));
@@ -472,14 +498,43 @@
     return resolve(ids, db.P.name[Math.min(...ids)]);
   }
 
+  // A last name on its own ("sapp") offers the players people mean by it. Three limits keep it from
+  // feeding answers: the surname can't be a common one ("smith" offers nobody), only players rated
+  // 2 or higher are offered (so never a deep ball; that takes the full name), and it is off for
+  // prompts about the last name itself, where typing "swift" would hand over an animal.
+  const SURNAME_MAX_SHARED = 50;
+  const SURNAME_MIN_FAME = 200;
+  function surnameMatches(db, prompt, t, limit) {
+    if (prompt && prompt.aboutLast) return [];
+    if (t.length > 2 || (t.length === 2 && !PARTICLES.has(t[0]))) return [];
+    const k = t.join("");
+    let hit = db.byLast.has(k) ? k : null;
+    if (!hit) {
+      // Same slack as full names: one wrong letter once a surname has seven.
+      let best = Infinity;
+      for (const [cand, ids] of db.byLast) {
+        const allowed = Math.floor(cand.length * (1 - SUGGEST_MATCH) + 1e-9);
+        if (!allowed || cand[0] !== k[0] || Math.abs(cand.length - k.length) > allowed) continue;
+        if (distance(k, cand, allowed) <= allowed && ids[0] < best) { best = ids[0]; hit = cand; }
+      }
+    }
+    if (!hit) return [];
+    const ids = db.byLast.get(hit);
+    if (ids.length > SURNAME_MAX_SHARED) return [];
+    return ids.filter((id) => db.P.fame[id] >= SURNAME_MIN_FAME).slice(0, limit);
+  }
+
   // Suggestions while typing appear only once the guess is within 15% of a full name, counting
   // missing letters and typos alike ("antonio brow" shows Antonio Brown; "antonio bro" shows nothing).
   // By then the guesser already knows the name, so the list confirms it and never feeds answers.
   const SUGGEST_MATCH = 0.85;
-  function suggest(db, input, limit = 3) {
+  function suggest(db, input, prompt = null, limit = 3) {
     const t = tokens(input);
+    if (!t.length) return [];
     const k = nameKey(input);
-    if (t.length < 2) return db.byKey.has(k) ? [Math.min(...db.byKey.get(k))] : []; // exact nickname only
+    if (t.length < 2 && nicknameIds(db, k)) return [Math.min(...db.byKey.get(k))]; // exact nickname
+    const bySurname = surnameMatches(db, prompt, t, limit);
+    if (t.length < 2 || bySurname.length) return bySurname;
     const lastTyped = t[t.length - 1];
     const found = [];
     const maxLen = Math.floor(k.length / SUGGEST_MATCH) + 1;

@@ -222,3 +222,42 @@ test("suggestions only appear once the guess and its surname are each ~85% of a 
     }
   }
 });
+
+test("a last name on its own offers the known players, never answers to fish for", () => {
+  const names = (q, p) => E.suggest(db, q, p).map((id) => P.name[id]);
+  assert.deepEqual(names("sapp"), ["Warren Sapp"]);
+  assert.deepEqual(names("sap"), [], "the surname has to be complete");
+  assert.deepEqual(names("polamolu"), ["Troy Polamalu"], "long surnames get one letter of slack");
+  assert.deepEqual(names("manning"), ["Peyton Manning", "Eli Manning", "Archie Manning"]);
+  assert.equal(names("rice")[0], "Jerry Rice");
+  assert.equal(names("st. brown")[0], "Amon-Ra St. Brown");
+  for (const common of ["smith", "brown", "johnson", "williams"]) assert.deepEqual(names(common), [], common);
+
+  // Nobody offered from a bare surname can be a deep ball, whatever the prompt.
+  for (const k of db.byLast.keys()) {
+    for (const id of E.suggest(db, k)) assert.ok(P.fame[id] >= 200, `${k}: ${P.name[id]}`);
+  }
+
+  // Prompts about the last name itself get no surname help.
+  for (const id of ["animals", "colors", "occupations", "presidents", "mc", "short"]) {
+    const p = prompt("quirk", id);
+    for (const w of ["swift", "crane", "gold", "butler", "hoover", "mccaffrey", "suh"]) {
+      assert.deepEqual(E.suggest(db, w, p), [], `${id}: ${w}`);
+    }
+  }
+
+  // On "named X" prompts, typing X never offers someone who fits.
+  for (const s of E.CATALOG.people(db).filter((x) => x.id.startsWith("named-"))) {
+    const word = s.q.match(/named (\w+)/)[1];
+    const p = E.buildPrompt(db, s);
+    assert.ok(!E.suggest(db, word, p).some((id) => p.valid.has(id)), word);
+  }
+});
+
+test("a bare surname is never scored as an obscure player", () => {
+  const w = prompt("letter", "letter-w");
+  for (const q of ["ward", "walker", "warren"]) assert.equal(E.judge(db, w, q).kind, "oneword", q);
+  assert.equal(E.judge(db, prompt("letter", "letter-k"), "king").kind, "oneword");
+  assert.equal(E.judge(db, prompt("letter", "letter-b"), "bradford").kind, "oneword");
+  assert.equal(E.judge(db, prompt("team", "team-DET"), "megatron").kind, "hit");
+});

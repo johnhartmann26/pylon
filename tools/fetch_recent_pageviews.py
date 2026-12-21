@@ -3,7 +3,7 @@
 
 Rookies are missing from the main fetch (they have no Pro Football Reference link in Wikidata yet),
 and they are exactly who fans know right now. This uses the Wikimedia per-article REST endpoint,
-which allows far more requests than the action API, and merges results into .cache/pageviews.json.
+one title per request at a pace the rate limiter accepts, and merges results into .cache/pageviews.json.
 
 Usage: python3 tools/fetch_recent_pageviews.py
 """
@@ -23,10 +23,14 @@ UA = "DeepBallTriviaBuild/0.1 (static data build; serial, low volume)"
 API = "https://wikimedia.org/api/rest_v1/metrics/pageviews/per-article/en.wikipedia/all-access/user/{}/daily/{}/{}"
 
 
+pace = 0.5  # seconds between requests; grows whenever the API says we are too fast
+
+
 def views(title, start, end):
+    global pace
     url = API.format(urllib.parse.quote(title.replace(" ", "_"), safe=""), start, end)
     wait = 5
-    for _ in range(6):
+    for _ in range(8):
         try:
             req = urllib.request.Request(url, headers={"User-Agent": UA})
             d = json.load(urllib.request.urlopen(req, timeout=30))
@@ -34,7 +38,10 @@ def views(title, start, end):
         except urllib.error.HTTPError as e:
             if e.code == 404:
                 return 0
-            print("HTTP", e.code, "sleep", wait, flush=True)
+            if e.code == 429:
+                wait = max(wait, int(e.headers.get("Retry-After") or 0) + 1)
+                pace = min(pace * 1.3, 10)
+            print("HTTP", e.code, "sleep", wait, "pace", round(pace, 2), flush=True)
         except Exception as e:  # network hiccup
             print("error", e, flush=True)
         time.sleep(wait)
@@ -51,18 +58,21 @@ def main():
     res = json.load(open(OUT)) if os.path.exists(OUT) else {}
     todo = [t for t in titles if not res.get(t)]
     print(len(todo), "titles to fetch", flush=True)
+    failed = 0
     for i, t in enumerate(todo):
         v = views(t, fmt(start), fmt(end))
-        if v:
+        if v is None:
+            failed += 1
+        elif v:
             res[t] = v
-        if i % 100 == 99:
+        if i % 25 == 24:
             json.dump(res, open(OUT + ".tmp", "w"))
             os.replace(OUT + ".tmp", OUT)
             print(i + 1, "done", flush=True)
-        time.sleep(0.05)
+        time.sleep(pace)
     json.dump(res, open(OUT + ".tmp", "w"))
     os.replace(OUT + ".tmp", OUT)
-    print("finished", flush=True)
+    print("finished,", failed, "failed", flush=True)
 
 
 if __name__ == "__main__":
