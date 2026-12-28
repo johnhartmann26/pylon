@@ -241,6 +241,10 @@
     ["D", "defensive lineman"], ["B", "defensive back"],
   ];
   const DECADES = [1960, 1970, 1980, 1990, 2000, 2010];
+  // From puzzle No. 15 the daily draw skips decades before the 1990s. They stay in the catalog so
+  // earlier puzzles replay as they were.
+  const OLDEST_DECADE = 1990;
+  const OLDEST_DECADE_FROM = 15;
   const popcount = (m) => { let c = 0; while (m) { c += m & 1; m >>>= 1; } return c; };
   const lastIn = (list) => (db, id) => list.includes(db.last[id]);
 
@@ -279,7 +283,7 @@
       })),
     ],
     era: () => DECADES.flatMap((d) => POS_PROMPTS.map(([p, label]) => ({
-      id: `decade-${d}-${p}`, q: `Name a ${label} who played in the ${d}s.`, test: (db, id) => db.P.pos[id] === p && db.P.y0[id] <= d + 9 && db.P.y1[id] >= d,
+      id: `decade-${d}-${p}`, decade: d, q: `Name a ${label} who played in the ${d}s.`, test: (db, id) => db.P.pos[id] === p && db.P.y0[id] <= d + 9 && db.P.y1[id] >= d,
     }))),
     quirk: () => [
       { id: "presidents", aboutLast: true, q: "Name an NFL player who shares a last name with a U.S. president.", test: (db, id) => PRESIDENTS.includes(db.last[id]) || db.norm[id].endsWith(" van buren") },
@@ -415,6 +419,7 @@
         for (let attempt = 0; attempt < 20; attempt++) {
           const spec = r.pick(list);
           if ((spec.teams || []).some((t) => teamsUsed.has(t))) continue;
+          if (n >= OLDEST_DECADE_FROM && spec.decade < OLDEST_DECADE) continue;
           if (take(spec)) break;
         }
       }

@@ -151,6 +151,15 @@ test("daily puzzles are deterministic, full and varied", () => {
   for (let n = 1; n < 30; n++) for (const q of quirks(n)) assert.ok(!quirks(n + 1).includes(q), `${q} on days ${n} and ${n + 1}`);
 });
 
+test("no decade prompt before the 1990s from puzzle No. 15 on", () => {
+  for (let n = 15; n <= 400; n++) {
+    const puzzle = E.puzzleFor(db, n);
+    assert.equal(puzzle.length, E.PLAYS_PER_DAY, `day ${n}`);
+    for (const p of puzzle) assert.ok(!(p.decade < 1990), `day ${n}: ${p.q}`);
+  }
+  assert.ok(E.puzzleFor(db, 14).some((p) => p.id === "decade-1970-W"), "No. 14 stays as it was played");
+});
+
 test("calendar", () => {
   assert.equal(E.puzzleNumber(new Date("2026-12-15T17:00:00Z")), 1);
   assert.equal(E.puzzleNumber(new Date("2026-12-17T04:30:00Z")), 2);

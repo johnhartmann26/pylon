@@ -158,6 +158,9 @@
 
   // The stage is built once and kept for the whole game, so the input never loses focus and a
   // phone's keyboard stays up from kickoff to the last play.
+  // Nothing around the input says "name": browsers and password managers read that as a contact form
+  // and offer the player's own name. The data attributes opt out of 1Password, LastPass, Bitwarden
+  // and Dashlane.
   let stage = null;
   function buildStage() {
     app.innerHTML = `
@@ -173,8 +176,8 @@
           <div class="feedback" id="fb" role="status"></div>
           <form id="guess" autocomplete="off">
             <span class="clock" id="clock" role="timer" aria-label="Seconds left"></span>
-            <label class="sr" for="g">Player name</label>
-            <input id="g" name="g" type="text" autocapitalize="words" autocorrect="off" spellcheck="false" enterkeyhint="go" placeholder="First and last name">
+            <label class="sr" for="g">Your answer</label>
+            <input id="g" type="text" autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other" autocapitalize="words" autocorrect="off" spellcheck="false" enterkeyhint="go" placeholder="Type a player">
             <button class="btn" type="submit">Snap</button>
           </form>
           <button class="link" id="punt" type="button">Punt (0 yds)</button>
