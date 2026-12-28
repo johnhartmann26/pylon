@@ -155,6 +155,11 @@
         add(at.join(""), id, al, at[0]);
       }
     }
+    const firstCount = new Map(); // first name as written -> how many players have it
+    for (let id = 0; id < count; id++) {
+      const f = norm[id].split(" ")[0];
+      firstCount.set(f, (firstCount.get(f) || 0) + 1);
+    }
     // Surname -> players, most famous first. "St. Brown" and "Van Noy" are filed under both words.
     const byLast = new Map();
     for (let id = 0; id < count; id++) {
@@ -182,6 +187,7 @@
       keyFirst,
       byLen,
       byLast,
+      firstCount,
       norm, last, first, key,
       // Data is sorted by fame, so id doubles as global fame rank.
       fameRank: (id) => id,
@@ -465,7 +471,9 @@
     const t = tokens(input);
     if (!t.length) return { kind: "empty" };
     const k = nameKey(input);
-    // One word only works as an exact nickname ("Sweetness", "Megatron"); surnames alone are too ambiguous.
+    const named = clearSurname(db, prompt, t);
+    if (named !== null) return { kind: "hit", score: scoreOf(db, prompt, named), sharedName: false };
+    // Otherwise one word only works as an exact nickname ("Sweetness", "Megatron").
     if (t.length === 1 && !nicknameIds(db, k)) {
       const ids = nearMisses(db, prompt, t);
       return ids.length ? { kind: "ask", ids } : { kind: "oneword", holders: (db.byLast.get(k) || []).length };
@@ -577,6 +585,25 @@
     const ranked = [...best].sort((a, b) => b[1] - a[1] || a[0] - b[0]);
     // Drop stragglers: with a clear front-runner, don't pad the list.
     return ranked.filter(([, sc]) => sc >= ranked[0][1] - 0.25).slice(0, limit).map(([id]) => id);
+  }
+
+  // A rare last name says who is meant: "ingold" for a Charger and Dolphin is Alec Ingold. It plays
+  // as typed when few players ever had it and one clearly fits. Anyone it would score as a deep ball
+  // still takes the full name, so typing surnames at random can't turn up a touchdown.
+  const RARE_SURNAME = 5;
+  function clearSurname(db, prompt, t) {
+    if (prompt.aboutLast) return null;
+    if (t.length > 2 || (t.length === 2 && !PARTICLES.has(t[0]))) return null;
+    const k = t.join("");
+    const ids = db.byLast.get(k);
+    if (!ids || ids.length > RARE_SURNAME) return null;
+    if ((db.firstCount.get(k) || 0) > ids.length) return null; // more likely half of a full name
+    const fits = ids.filter((id) => prompt.valid.has(id));
+    if (!fits.length) return null;
+    const known = (id) => db.P.fame[id] >= SURNAME_MIN_FAME;
+    if (known(ids[0]) && ids[0] !== fits[0]) return null; // they mean the famous one, who doesn't fit
+    if (fits.length > 1 && known(fits[1])) return null; // two well-known players fit: ask which
+    return scoreOf(db, prompt, fits[0]).tier < 5 ? fits[0] : null;
   }
 
   // A last name on its own ("sapp") offers the players people mean by it. Three limits keep it from

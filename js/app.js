@@ -1,8 +1,7 @@
 (function () {
   const DB = window.DeepBall;
-  const { PLAYS_PER_DAY, PLAY_SECONDS, TIERS, TD_YARDS } = DB;
+  const { PLAYS_PER_DAY, PLAY_SECONDS, TIERS, TD_YARDS, Field, Sound } = DB;
   const app = document.getElementById("app");
-  const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   const fmt = (x) => x.toLocaleString("en-US");
 
   // ---------------------------------------------------------------- puzzle selection
@@ -54,7 +53,6 @@
   const esc = (s) =>
     String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
   const totalYards = () => save.plays.reduce((s, p) => s + p.yards, 0);
-  const clock = (sec) => `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`;
   const hms = (sec) =>
     [Math.floor(sec / 3600), Math.floor((sec % 3600) / 60), sec % 60].map((v) => String(v).padStart(2, "0")).join(":");
   let timer = null;
@@ -63,61 +61,55 @@
     timer = null;
   };
 
-  // Field: 120 units wide, end zones at 0-10 and 110-120. Yard y sits at (10 + y) / 120.
-  const fx = (yard) => `${((10 + yard) / 120) * 100}%`;
-  function fieldHTML() {
-    let lines = "";
-    for (let y = 10; y <= 90; y += 10) {
-      const label = y <= 50 ? y : 100 - y;
-      lines += `<i class="yl" style="left:${fx(y)}"></i><b class="yn" style="left:${fx(y)}">${label}</b>`;
-    }
-    return `<div class="field" aria-hidden="true">
-      <div class="ez ez-own"></div><div class="ez ez-opp"><span>TD</span></div>
-      ${lines}
-      <div class="gain" style="left:${fx(20)};width:0"></div>
-      <i class="los" style="left:${fx(20)}"></i>
-      <div class="ball" style="left:${fx(20)}"></div>
-    </div>`;
-  }
-  function runBall(yards) {
-    const gain = app.querySelector(".gain");
-    const ball = app.querySelector(".ball");
-    if (!gain || !ball) return;
-    const go = () => {
-      gain.style.width = `${(yards / 120) * 100}%`;
-      ball.style.left = fx(Math.min(100, 20 + yards) - (yards >= TD_YARDS ? 4 : 0));
-    };
-    if (reducedMotion) go();
-    else requestAnimationFrame(() => requestAnimationFrame(go));
-  }
+  // Each play starts where the last one landed. A play with no gain leaves no pylon.
+  const yardsBefore = (idx) => save.plays.slice(0, idx).reduce((sum, p) => sum + p.yards, 0);
+  const marksBefore = (idx) => save.plays.slice(0, idx).map((p, i) => ({ yard: yardsBefore(i + 1), tier: p.tier })).filter((m) => m.tier);
+  const phase = (name) => { document.body.dataset.phase = name; };
 
-  function scoreboard(playIdx, secs) {
-    return `<div class="scoreboard">
-      <div><span class="sb-label">Play</span><span class="sb-val">${playIdx + 1}<small>/${PLAYS_PER_DAY}</small></span></div>
-      <div><span class="sb-label">Yards</span><span class="sb-val">${totalYards()}</span></div>
-      <div><span class="sb-label">Clock</span><span class="sb-val clock ${secs != null && secs <= 10 ? "late" : ""}" id="clock">${secs == null ? "--" : clock(secs)}</span></div>
-    </div>`;
+  // The stage fills whatever the on-screen keyboard leaves visible.
+  const vv = window.visualViewport;
+  const viewHeight = () => (vv ? vv.height : innerHeight);
+  function fitStage() {
+    const root = document.documentElement;
+    root.style.setProperty("--vh", `${viewHeight()}px`);
+    root.style.setProperty("--vt", `${vv ? vv.offsetTop : 0}px`);
+    document.body.classList.toggle("short", viewHeight() < 500);
   }
+  fitStage();
+  let onFit = null;
+  for (const t of [vv, window]) if (t) t.addEventListener("resize", () => { fitStage(); if (onFit) onFit(); });
+  if (vv) vv.addEventListener("scroll", fitStage);
+
+  const pipsHTML = (cur) =>
+    Array.from({ length: PLAYS_PER_DAY }, (_, i) => {
+      const p = save.plays[i];
+      return `<i class="${p ? `t${p.tier}` : i === cur ? "now" : ""}"></i>`;
+    }).join("");
 
   // ---------------------------------------------------------------- intro
 
+  const HERO_PX = 214; // where the player stands above the intro and final sheets
+
   function renderIntro() {
     stopTimer();
+    onFit = null;
+    phase("intro");
     const next = save.plays.length;
+    Field.set({ yard: totalYards(), marks: marksBefore(next), px: HERO_PX });
     const ex = DB.INTRO_EXAMPLE;
     const rows = ex.names
       .map((name, i) => {
         const t = TIERS[i + 1];
-        return `<tr><th>${esc(name)}</th><td>${t.name}</td><td>${t.yards}${t.yards >= TD_YARDS ? " TD" : ""}</td></tr>`;
+        return `<tr class="t${t.tier}"><th>${esc(name)}</th><td>${t.name}</td><td>${t.yards}</td></tr>`;
       })
       .join("");
     app.innerHTML = `
-      <section class="intro">
+      <section class="sheet intro">
         <p class="dateline">${esc(dateLabel(n, { weekday: "long", month: "long", day: "numeric", year: "numeric" }))}</p>
         <h1 class="pitch">The less famous, the farther it goes.</h1>
         <p class="lead">Name a player who fits the prompt. Say it’s “Played for the ${esc(db.teamNick(ex.team))}”:</p>
         <table class="tiers"><tbody>${rows}</tbody></table>
-        <p class="fine">${PLAYS_PER_DAY} plays, ${PLAY_SECONDS} seconds each. Wrong guesses are free, so keep firing.</p>
+        <p class="fine">${PLAYS_PER_DAY} plays, ${PLAY_SECONDS} seconds each. Every play starts where the last one landed. Wrong guesses are free, so keep firing.</p>
         <button class="btn" id="go">${next === 0 ? "Kick off" : `Resume at play ${next + 1}`}</button>
         ${archiveHTML()}
       </section>`;
@@ -126,10 +118,12 @@
 
   // ---------------------------------------------------------------- play
 
+  const READ_MS = 3000; // time to read the prompt before the clock starts; typing starts it early
   function startPlay() {
     const idx = save.plays.length;
     if (!save.cur || save.cur.idx !== idx) {
-      save.cur = { idx, deadline: Date.now() + PLAY_SECONDS * 1000, misses: [] };
+      const starts = Date.now() + READ_MS;
+      save.cur = { idx, starts, deadline: starts + PLAY_SECONDS * 1000, misses: [] };
       persist();
     }
     renderPlay();
@@ -138,7 +132,7 @@
   // The clock stops while "Did you mean?" waits for an answer: up to 7 seconds a question, 14 a play.
   const PAUSE_MS = 7000;
   const PAUSE_BUDGET_MS = 14000;
-  const BONUS_MS = 5000; // once a play, for a last name too common to mean anyone
+  const BONUS_MS = 5000; // once a play, for a real last name that needs a first name
   let pause = null; // { from, ms }
   const pausedFor = () => (pause ? Math.min(Date.now() - pause.from, pause.ms) : 0);
   const startPause = () => {
@@ -153,57 +147,110 @@
     save.cur.paused = (save.cur.paused || 0) + ms;
     persist();
   };
-  const secondsLeft = () => Math.max(0, Math.ceil((save.cur.deadline + pausedFor() - Date.now()) / 1000));
+  const reading = () => Date.now() < (save.cur.starts || 0);
+  const secondsLeft = () => Math.max(0, Math.ceil((save.cur.deadline + pausedFor() - Math.max(Date.now(), save.cur.starts || 0)) / 1000));
+  const startClock = () => {
+    if (!reading()) return;
+    save.cur.deadline -= save.cur.starts - Date.now();
+    save.cur.starts = Date.now();
+    persist();
+  };
+
+  // The stage is built once and kept for the whole game, so the input never loses focus and a
+  // phone's keyboard stays up from kickoff to the last play.
+  let stage = null;
+  function buildStage() {
+    app.innerHTML = `
+      <section class="stage">
+        <div class="hud">
+          <div class="pips" role="img" id="pips"></div>
+          <p class="hud-yds"><b id="yds">0</b> yds</p>
+          <button class="mute" id="mute" type="button"></button>
+        </div>
+        <div class="plate" id="plate"></div>
+        <div class="call" id="call" role="status"></div>
+        <div class="dock">
+          <div class="feedback" id="fb" role="status"></div>
+          <form id="guess" autocomplete="off">
+            <span class="clock" id="clock" role="timer" aria-label="Seconds left"></span>
+            <label class="sr" for="g">Player name</label>
+            <input id="g" name="g" type="text" autocapitalize="words" autocorrect="off" spellcheck="false" enterkeyhint="go" placeholder="First and last name">
+            <button class="btn" type="submit">Snap</button>
+          </form>
+          <button class="link" id="punt" type="button">Punt (0 yds)</button>
+          <button class="btn" id="next" type="button"></button>
+        </div>
+      </section>`;
+    const el = (id) => document.getElementById(id);
+    stage = { root: app.firstElementChild, input: el("g"), fb: el("fb"), form: el("guess"), clock: el("clock"), call: el("call"), plate: el("plate"), yds: el("yds"), pips: el("pips"), next: el("next") };
+    // Handlers for the play in progress; renderPlay and showResult fill them in.
+    stage.on = {};
+    const mute = el("mute");
+    const paint = () => { mute.textContent = Sound.muted ? "Sound off" : "Sound on"; mute.setAttribute("aria-pressed", String(!Sound.muted)); };
+    paint();
+    mute.addEventListener("click", () => { Sound.toggle(); paint(); stage.input.focus({ preventScroll: true }); });
+    stage.form.addEventListener("submit", (e) => { e.preventDefault(); stage.on.submit?.(); });
+    stage.input.addEventListener("input", (e) => stage.on.input?.(e));
+    stage.input.addEventListener("keydown", (e) => stage.on.keydown?.(e));
+    stage.fb.addEventListener("click", (e) => stage.on.pick?.(e));
+    el("punt").addEventListener("click", () => stage.on.punt?.());
+    stage.next.addEventListener("click", () => stage.on.next?.());
+    stage.root.addEventListener("click", (e) => { if (!e.target.closest("button")) stage.on.tap?.(); });
+    // Keep the keyboard up when a button is pressed.
+    stage.root.addEventListener("pointerdown", (e) => { if (e.target.closest("button")) e.preventDefault(); });
+  }
+  // The player stands just above the dock while you type, and mid-screen while the ball is up.
+  const playPx = () => {
+    const top = stage.root.querySelector(".dock").getBoundingClientRect().top;
+    return Math.max(stage.plate.getBoundingClientRect().bottom + 56, top - 26);
+  };
+  const flightPx = () => viewHeight() * (viewHeight() < 500 ? 0.68 : 0.6);
 
   function renderPlay() {
     const { idx } = save.cur;
     const p = prompts[idx];
     pause = null;
     const secs = secondsLeft();
+    if (!stage) buildStage();
+    scrollTo(0, 0);
+    phase("play");
+    const { input, fb, form } = stage;
+    const base = totalYards();
+    stage.yds.textContent = base;
+    stage.pips.innerHTML = pipsHTML(idx);
+    stage.pips.setAttribute("aria-label", `Play ${idx + 1} of ${PLAYS_PER_DAY}`);
+    stage.call.innerHTML = "";
+    fb.innerHTML = "";
+    form.classList.remove("asking");
+    input.value = "";
+    stage.plate.innerHTML = `
+      <p class="meta">Play ${idx + 1} of ${PLAYS_PER_DAY} · ${fmt(p.size)} answers · ${fmt(p.counts[5])} deep balls</p>
+      <h1 class="prompt">${esc(p.q)}</h1>
+      ${p.note ? `<p class="note">${esc(p.note)}</p>` : ""}`;
+    stage.plate.classList.remove("in");
+    void stage.plate.offsetWidth;
+    stage.plate.classList.add("in");
+    input.focus({ preventScroll: true });
+    Field.set({ yard: base, marks: marksBefore(idx), px: playPx(), lines: true, glide: true });
+    onFit = () => Field.anchor(playPx());
     if (secs <= 0) return finish({ kind: "time" });
+    Sound.play("prompt");
 
-    app.innerHTML = `
-      ${scoreboard(idx, secs)}
-      ${fieldHTML()}
-      <section class="play">
-        <h1 class="prompt">${esc(p.q)}</h1>
-        ${p.note ? `<p class="note">${esc(p.note)}</p>` : ""}
-        <p class="meta">${fmt(p.size)} answers · ${fmt(p.counts[5])} deep balls</p>
-        <form id="guess" autocomplete="off">
-          <label class="sr" for="g">Player name</label>
-          <input id="g" name="g" type="text" autocapitalize="words" spellcheck="false" enterkeyhint="go" placeholder="First and last name">
-          <button class="btn" type="submit">Snap</button>
-        </form>
-        <div class="feedback" id="fb" role="status"></div>
-        <p class="misses" id="misses"></p>
-        <button class="link" id="punt" type="button">Punt (0 yds)</button>
-      </section>`;
-
-    const input = document.getElementById("g");
-    const fb = document.getElementById("fb");
-    const showMisses = () => {
-      const m = save.cur.misses;
-      document.getElementById("misses").innerHTML = m.length
-        ? `Misses: ${m.map((x) => `${esc(x.text)} <span>(${x.why})</span>`).join(", ")}`
-        : "";
-    };
     const addMiss = (text, why) => {
       if (!save.cur.misses.some((x) => x.text.toLowerCase() === text.toLowerCase())) save.cur.misses.push({ text, why });
       persist();
-      showMisses();
     };
     const flag = (html) => {
-      fb.innerHTML = html;
-      fb.classList.remove("shake");
-      void fb.offsetWidth;
-      fb.classList.add("shake");
+      fb.innerHTML = `<div class="note-box">${html}</div>`;
+      form.classList.remove("shake");
+      void form.offsetWidth;
+      form.classList.add("shake");
+      Sound.play("reject");
+      Field.anchor(playPx());
     };
-    showMisses();
-    input.focus();
 
     // "Did you mean?" takes the place of the input and stops the clock. The input keeps focus
     // underneath, so Enter says yes, a number picks from a list, and typing on starts a new guess.
-    const form = document.getElementById("guess");
     let asked = [];
     let askedAt = 0;
     const ask = (ids) => {
@@ -213,7 +260,7 @@
       tick();
       const many = ids.length > 1;
       form.classList.add("asking");
-      fb.classList.remove("shake");
+      Sound.play("ask");
       fb.innerHTML = `<div class="ask" role="group" aria-label="Did you mean?">
           <p class="ask-q">Did you mean</p>
           ${ids.map((id, i) => `<button type="button" class="ask-yes" data-id="${id}">${many ? "" : "Yes, "}${esc(db.P.name[id])}<kbd>${many ? i + 1 : "Enter"}</kbd></button>`).join("")}
@@ -233,25 +280,25 @@
       unask();
       submit(db.P.name[id]);
     };
-    fb.addEventListener("pointerdown", (e) => { if (e.target.closest(".ask")) e.preventDefault(); }); // keep the keyboard up
-    fb.addEventListener("click", (e) => {
+    stage.on.pick = (e) => {
       const b = e.target.closest(".ask button");
       if (!b) return;
       if (b.dataset.id) return playAsked(Number(b.dataset.id));
       unask();
       input.value = "";
-      input.focus();
-    });
-    input.addEventListener("keydown", (e) => {
+      input.focus({ preventScroll: true });
+    };
+    stage.on.keydown = (e) => {
       if (e.key !== "Escape" || !asked.length) return;
       unask();
       input.value = "";
-    });
-    input.addEventListener("input", () => {
+    };
+    stage.on.input = () => {
+      startClock();
       const pick = asked.length > 1 && /^[1-9]$/.test(input.value) ? asked[input.value - 1] : undefined;
       if (pick !== undefined) return playAsked(pick);
       unask();
-    });
+    };
     function submit(text) {
       const r = DB.judge(db, p, text);
       if (r.kind === "empty") return;
@@ -259,14 +306,14 @@
       if (r.kind === "hit") return finish({ kind: "hit", score: r.score, readAs: r.readAs, shared: r.sharedName });
       const readAs = r.readAs ? `Read as ${esc(r.readAs)}. ` : "";
       if (r.kind === "oneword") {
-        const bonus = r.holders > 1 && !save.cur.bonus;
+        const bonus = r.holders > 0 && !save.cur.bonus;
         if (bonus) {
           save.cur.bonus = true;
           save.cur.deadline += BONUS_MS;
           persist();
           tick();
         }
-        flag(`<p class="fb-line">${r.holders > 1 ? `${fmt(r.holders)} players have that last name. Type the first name too.` : "Type a first and last name."}${bonus ? ` <b class="bonus">+5 seconds</b>` : ""}</p>`);
+        flag(`<p class="fb-line">${r.holders ? `${fmt(r.holders)} ${r.holders === 1 ? "player has" : "players have"} that last name. Type the first name too.` : "Type a first and last name."}${bonus ? ` <b class="bonus">+5 seconds</b>` : ""}</p>`);
       } else if (r.kind === "nofit") {
         const shown = r.ids.slice(0, 2);
         flag(`<p class="fb-line"><span class="tag tag-real">Real player</span>${readAs}Doesn't fit this prompt.</p>
@@ -279,25 +326,25 @@
       input.value = "";
     }
 
-    form.addEventListener("submit", (e) => {
-      e.preventDefault();
+    stage.on.submit = () => {
       if (asked.length) {
         // A double-tapped Enter is not an answer, and a list needs a pick.
         if (asked.length === 1 && Date.now() - askedAt >= 300) playAsked(asked[0]);
         return;
       }
       submit(input.value.trim());
-    });
-    document.getElementById("punt").addEventListener("click", () => finish({ kind: "punt" }));
+    };
+    stage.on.punt = () => finish({ kind: "punt" });
+    stage.on.next = stage.on.tap = null;
+    let ticked = null;
 
     const tick = () => {
       const s = secondsLeft();
-      const el = document.getElementById("clock");
-      if (el) {
-        el.textContent = clock(s);
-        el.classList.toggle("late", s <= 10);
-        el.classList.toggle("held", !!pause && pausedFor() < pause.ms);
-      }
+      stage.clock.textContent = s;
+      stage.clock.classList.toggle("late", s <= 5);
+      stage.clock.classList.toggle("held", reading() || (!!pause && pausedFor() < pause.ms));
+      if (s <= 5 && s > 0 && s !== ticked && !pause) Sound.play("tick");
+      ticked = s;
       if (s <= 0) timeUp();
     };
     // Time's up: a finished name still in the box counts.
@@ -308,7 +355,8 @@
     };
 
     stopTimer();
-    timer = setInterval(tick, 250);
+    timer = setInterval(tick, 200);
+    tick();
   }
   function finish(result) {
     stopTimer();
@@ -328,9 +376,10 @@
       misses: save.cur.misses,
     };
     save.cur = null;
+    pause = null;
     persist();
     if (save.plays.length === PLAYS_PER_DAY) recordStreak();
-    renderResult(idx);
+    showResult(idx);
   }
 
   // ---------------------------------------------------------------- result
@@ -352,37 +401,68 @@
       .join("");
   }
 
-  function verdict(play) {
-    if (play.out === "time") return { big: "Clock ran out", sub: "0 yds" };
-    if (play.out === "punt") return { big: "Punt", sub: "0 yds" };
-    const t = TIERS[play.tier];
-    return { big: t.name, sub: `+${play.yards} yds${play.yards >= TD_YARDS ? " · Touchdown" : ""}` };
-  }
-
-  function renderResult(idx) {
-    const p = prompts[idx];
+  // The ball goes up, the call climbs a tier at each line it crosses, and it lands.
+  function showResult(idx) {
     const play = save.plays[idx];
-    const v = verdict(play);
+    const base = yardsBefore(idx);
     const last = idx === PLAYS_PER_DAY - 1;
-    const td = play.yards >= TD_YARDS;
-    const pickNotes = [];
-    if (play.readAs) pickNotes.push("Spelling corrected.");
-    if (play.shared) pickNotes.push("Several players share this name; it scores as the best known one who fits.");
-    app.innerHTML = `
-      ${scoreboard(idx, null)}
-      ${fieldHTML()}
-      <section class="result">
-        <p class="verdict ${td ? "td" : ""} ${play.yards === 0 ? "zero" : ""}"><span class="v-big">${esc(v.big)}</span><span class="v-sub">${esc(v.sub)}</span></p>
-        ${play.name ? `<p class="picked">${esc(play.name)} <span>${esc(db.card(play.id))}</span></p>` : ""}
-        ${play.name ? `<p class="rankline">No. ${fmt(play.rank)} of ${fmt(play.of)} by fame${pickNotes.length ? `. ${esc(pickNotes.join(" "))}` : ""}</p>` : ""}
-        <h2 class="prompt small">${esc(p.q)}</h2>
-        <div class="board">${boardHTML(p, play)}</div>
-        <button class="btn sticky" id="next">${last ? "Final score" : `Next play (${idx + 2} of ${PLAYS_PER_DAY})`}</button>
-      </section>`;
-    runBall(play.yards);
-    const next = document.getElementById("next");
-    next.addEventListener("click", () => (last ? renderFinal() : startPlay()));
-    next.focus({ preventScroll: true });
+    const { call, input } = stage;
+    const began = Date.now();
+    let landedAt = 0;
+    phase("flight");
+    onFit = null;
+    stage.fb.innerHTML = "";
+    stage.form.classList.remove("asking", "shake");
+    input.value = "";
+
+    const callTier = (tier) => {
+      call.innerHTML = `<p class="call-big t${tier}">${esc(TIERS[tier].name)}</p>`;
+      Sound.play("line", tier);
+    };
+    const land = () => {
+      landedAt = Date.now();
+      phase("landed");
+      stage.yds.textContent = base + play.yards;
+      stage.pips.innerHTML = pipsHTML(-1);
+      const big = play.out === "time" ? "Clock ran out" : play.out === "punt" ? "Punt" : TIERS[play.tier].name;
+      const notes = [];
+      if (play.readAs) notes.push("Spelling corrected.");
+      if (play.shared) notes.push("Several players share this name; it scores as the best known one who fits.");
+      call.innerHTML = `
+        <p class="call-big landed t${play.tier}">${esc(big)}</p>
+        <div class="call-card">
+          <p class="call-yds t${play.tier}">${play.yards ? `+${play.yards}` : "0"} yds${play.yards >= TD_YARDS ? " · Touchdown" : ""}</p>
+          ${play.name ? `<p class="picked">${esc(play.name)}</p>
+            <p class="dt">${esc(db.card(play.id))}</p>
+            <p class="dt">No. ${fmt(play.rank)} of ${fmt(play.of)} by fame${notes.length ? `. ${esc(notes.join(" "))}` : ""}</p>` : ""}
+        </div>`;
+      stage.yds.classList.remove("slam");
+      if (play.yards) {
+        void stage.yds.offsetWidth;
+        stage.yds.classList.add("slam");
+        Sound.play("land", play.tier);
+      } else Sound.play("none");
+      if (play.yards >= TD_YARDS) Field.celebrate();
+      stage.next.textContent = last ? "Final score" : "Next play";
+    };
+    const go = () => {
+      if (last) return replay();
+      input.focus({ preventScroll: true });
+      startPlay();
+    };
+    // Enter, a tap or the button: cut the flight short, then move on. The short waits absorb
+    // a double-tapped Enter.
+    stage.on = {
+      next: () => { if (landedAt) go(); },
+      submit: () => {
+        if (landedAt) { if (Date.now() - landedAt > 350) go(); } else if (Date.now() - began > 350) Field.skip();
+      },
+      tap: () => { if (!landedAt && Date.now() - began > 350) Field.skip(); },
+      input: () => { input.value = ""; },
+    };
+    if (!play.yards) return Field.noGain({ px: flightPx(), down: play.out === "time", onLand: land });
+    Sound.play("throw");
+    Field.pass({ yards: play.yards, px: flightPx(), onYard: (y) => { stage.yds.textContent = base + y; }, onTier: callTier, onLand: land });
   }
 
   // ---------------------------------------------------------------- final
@@ -398,8 +478,22 @@
     return `<section class="archive"><h2>Archive</h2><ul>${items.join("")}</ul></section>`;
   }
 
+  // The whole drive again, then the score.
+  function replay() {
+    phase("replay");
+    stage.input.blur();
+    stage.call.innerHTML = "";
+    stage.on = { tap: () => Field.skip() };
+    Field.replay({ total: totalYards(), marks: marksBefore(PLAYS_PER_DAY), px: flightPx(), onYard: (y) => { stage.yds.textContent = y; }, onDone: renderFinal });
+  }
+
   function renderFinal() {
     stopTimer();
+    onFit = null;
+    stage = null;
+    phase("final");
+    scrollTo(0, 0);
+    Field.set({ yard: totalYards(), marks: marksBefore(PLAYS_PER_DAY), px: HERO_PX, numbers: false });
     const s = DB.summarize(save.plays);
     const streak = store.get(STREAK_KEY, null);
     const url = `${location.origin}${location.pathname}?n=${n}`;
@@ -407,30 +501,31 @@
     const rows = save.plays
       .map((play, i) => {
         const label = play.name || (play.out === "punt" ? "Punt" : "Clock ran out");
-        return `<tr class="${play.yards >= TD_YARDS ? "td" : ""}">
-          <td class="pn">${i + 1}</td>
-          <td class="pq"><span class="pq-q">${esc(prompts[i].q)}</span><span class="pq-a">${esc(label)}</span></td>
-          <td class="pbar"><i style="width:${(play.yards / TD_YARDS) * 100}%"></i></td>
-          <td class="py">${play.yards}</td></tr>`;
+        return `<details class="row t${play.tier}">
+          <summary>
+            <span class="pq"><span class="pq-q">${esc(prompts[i].q)}</span><span class="pq-a">${esc(label)}</span></span>
+            <span class="pbar"><i style="width:${(play.yards / TD_YARDS) * 100}%"></i></span>
+            <span class="py">${play.yards}</span>
+          </summary>
+          <div class="board">${boardHTML(prompts[i], play)}</div>
+        </details>`;
       })
       .join("");
 
     app.innerHTML = `
-      <section class="final">
+      <p class="total"><span>${s.total}</span> yds</p>
+      <section class="sheet final">
         <p class="dateline">No. ${n} · ${esc(dateLabel(n, { weekday: "long", month: "long", day: "numeric" }))}</p>
-        <p class="total"><span>${s.total}</span> yds</p>
-        <p class="totals-sub">${s.touchdowns} TD · ${s.max} possible${
+        <p class="totals-sub">${s.touchdowns} TD · ${s.max} yds possible${
           streak && n === today && streak.last === n ? ` · streak ${streak.count}, best ${streak.best}` : ""
         }</p>
-        <table class="drive"><caption>Drive chart</caption><tbody>${rows}</tbody></table>
         <div class="share">
           <pre id="share-text">${esc(share)}</pre>
           <button class="btn" id="share">Copy result</button>
         </div>
         <p class="countdown">Next puzzle in <span id="cd">${hms(DB.secondsToMidnightEastern())}</span></p>
-        <details class="review"><summary>Review all seven boards</summary>
-          ${prompts.map((p, i) => `<h2 class="prompt small">${i + 1}. ${esc(p.q)}</h2><div class="board">${boardHTML(p, save.plays[i])}</div>`).join("")}
-        </details>
+        <h2 class="label">Drive chart <span>Tap a play for its answers</span></h2>
+        <div class="drive">${rows}</div>
         ${archiveHTML()}
       </section>`;
 

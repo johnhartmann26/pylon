@@ -292,3 +292,22 @@ test("one letter off plays; further off asks who was meant", () => {
     for (const id of E.judge(db, w, q).ids) assert.ok(["hit", "nofit"].includes(E.judge(db, w, P.name[id]).kind), P.name[id]);
   }
 });
+
+test("a rare last name plays when it is clear who is meant, but never for a deep ball", () => {
+  const both = prompt("teamMix", "pair-LAC-MIA");
+  const r = E.judge(db, both, "ingold");
+  assert.equal(r.kind, "hit");
+  assert.equal(P.name[r.score.id], "Alec Ingold");
+  assert.deepEqual(r.score, E.judge(db, both, "Alec Ingold").score);
+  assert.notEqual(E.judge(db, steelers, "ingold").kind, "hit", "he never played there");
+  assert.equal(P.name[E.judge(db, prompt("letter", "letter-v"), "favre").score.id], "Brett Favre");
+
+  for (const p of [both, letterZ, steelers, prompt("letter", "letter-u"), prompt("quirk", "initials")]) {
+    for (const k of db.byLast.keys()) {
+      if (db.byKey.has(k) || !db.byLast.get(k).some((id) => p.valid.has(id))) continue;
+      if (db.byLast.get(k).length > 5) continue;
+      const hit = E.judge(db, p, k);
+      if (hit.kind === "hit") assert.ok(hit.score.tier < 5, `${p.id}: ${k} is a deep ball`);
+    }
+  }
+});

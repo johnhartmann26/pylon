@@ -4,6 +4,8 @@
 
 Daily NFL trivia. Seven open-ended prompts ("Name an NFL player whose last name is an animal", "Name anyone who played for the Bengals"), most with hundreds of right answers. Obscure answers go farther.
 
+The seven plays are one drive down one long field: each throw starts where the last one landed. You get 3 seconds to read a prompt before the 25-second clock starts (typing starts it early). The ball crosses each tier's line on its way to where it lands, the light fades and the stands empty the farther you get, and the answer boards wait for the final screen. The pacing is modeled on [Krillion](https://krillion.io/).
+
 Every player is **scored before kickoff** by how well known he is, so your yardage is instant, the same for everyone, and never changes after you play.
 
 | Tier | Share of the prompt's answers, most famous first | Yards |
@@ -16,7 +18,7 @@ Every player is **scored before kickoff** by how well known he is, so your yarda
 
 A global cap keeps household names out of the top tiers in huge pools (top 250 players max out at Short gain, top 1,200 at Chunk play, top 4,000 at Explosive). When several players share a name, the name scores as its best-known holder who fits.
 
-A miss always says why: **Real player, doesn't fit** (with his position, teams and years) or **Not found**. One-letter typos are corrected automatically; anything further off, or a last name on its own, gets a "Did you mean?" with the clock stopped. Nothing is suggested while typing; common nicknames fold together (Mike = Michael, Bill = William).
+A miss always says why: **Real player, doesn't fit** (with his position, teams and years) or **Not found**. One-letter typos are corrected automatically; anything further off, or a last name on its own, gets a "Did you mean?" with the clock stopped. A last name alone plays as typed when five or fewer players ever had it and one clearly fits ("Ingold"), unless he would be a deep ball; those take the full name. Nothing is suggested while typing; common nicknames fold together (Mike = Michael, Bill = William).
 
 ## Run
 
@@ -43,7 +45,9 @@ A puzzle keeps the player data it launched with. `index.html` loads `js/players-
 
 - `js/engine.js`: name lookup, prompt catalogs, the daily lineup, tiering, calendar, share text.
 - `js/players-data.js`: generated player table (names, fame, position, franchises, seasons, college).
-- `js/app.js`: the UI. Progress is saved per puzzle in `localStorage`.
+- `js/app.js`: the UI and the flow of a play. Progress is saved per puzzle in `localStorage`.
+- `js/field.js`: the pixel field, drawn on a canvas: camera, throw, landing, confetti.
+- `js/sound.js`: synthesized sound effects and the mute setting.
 - `tools/`: the data pipeline.
 
 ## Prompts
