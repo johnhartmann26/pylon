@@ -12,6 +12,18 @@
   const n = Number.isInteger(requested) && requested >= 1 && requested <= today ? requested : today;
   const prompts = DB.puzzleFor(db, n);
 
+  // A tab can outlive its day: phones bring back yesterday's page without reloading it. Coming back
+  // to a page opened as "today" loads the new day, unless a play is on. Pages opened by number stay.
+  const live = () => DB.puzzleNumber();
+  const expired = () => n === today && !requested && live() !== today;
+  function rollOver() {
+    if (document.visibilityState !== "visible" || !expired()) return;
+    if (["intro", "final"].includes(document.body.dataset.phase)) location.reload();
+  }
+  document.addEventListener("visibilitychange", rollOver);
+  addEventListener("pageshow", (e) => { if (e.persisted) rollOver(); });
+  const todayHTML = () => `<p class="today"><a class="btn" href="./">Play today’s puzzle</a></p>`;
+
   const dateLabel = (num, opts) => DB.dateForPuzzle(num).toLocaleDateString("en-US", { timeZone: "UTC", ...opts });
   document.getElementById("edition").textContent = `No. ${n} · ${dateLabel(n, { month: "short", day: "numeric" })}`;
 
@@ -106,6 +118,7 @@
     app.innerHTML = `
       <section class="sheet intro">
         <p class="dateline">${esc(dateLabel(n, { weekday: "long", month: "long", day: "numeric", year: "numeric" }))}</p>
+        ${n === live() ? "" : todayHTML()}
         <h1 class="pitch">The less famous, the farther it goes.</h1>
         <p class="lead">Name a player who fits the prompt. Say it’s “Played for the ${esc(db.teamNick(ex.team))}”:</p>
         <table class="tiers"><tbody>${rows}</tbody></table>
@@ -121,6 +134,7 @@
   const READ_MS = 3000; // time to read the prompt before the clock starts; typing starts it early
   function startPlay() {
     const idx = save.plays.length;
+    if (idx === 0 && expired()) return location.reload(); // the intro sat open past midnight
     if (!save.cur || save.cur.idx !== idx) {
       const starts = Date.now() + READ_MS;
       save.cur = { idx, starts, deadline: starts + PLAY_SECONDS * 1000, misses: [] };
@@ -499,7 +513,8 @@
     Field.set({ yard: totalYards(), marks: marksBefore(PLAYS_PER_DAY), px: HERO_PX, numbers: false });
     const s = DB.summarize(save.plays);
     const streak = store.get(STREAK_KEY, null);
-    const url = `${location.origin}${location.pathname}?n=${n}`;
+    // Today's result links to the front page, so a link opened tomorrow lands on tomorrow's puzzle.
+    const url = `${location.origin}${location.pathname}${n === live() ? "" : `?n=${n}`}`;
     const share = DB.shareText(n, save.plays, url);
     const rows = save.plays
       .map((play, i) => {
@@ -526,7 +541,7 @@
           <pre id="share-text">${esc(share)}</pre>
           <button class="btn" id="share">Copy result</button>
         </div>
-        <p class="countdown">Next puzzle in <span id="cd">${hms(DB.secondsToMidnightEastern())}</span></p>
+        <div id="next-up">${n === live() ? `<p class="countdown">Next puzzle in <span id="cd">${hms(DB.secondsToMidnightEastern())}</span></p>` : todayHTML()}</div>
         <h2 class="label">Drive chart <span>Tap a play for its answers</span></h2>
         <div class="drive">${rows}</div>
         ${archiveHTML()}
@@ -549,7 +564,9 @@
     });
     timer = setInterval(() => {
       const el = document.getElementById("cd");
-      if (el) el.textContent = hms(DB.secondsToMidnightEastern());
+      if (!el) return;
+      if (n === live()) el.textContent = hms(DB.secondsToMidnightEastern());
+      else document.getElementById("next-up").innerHTML = todayHTML(); // midnight passed on this screen
     }, 1000);
   }
 

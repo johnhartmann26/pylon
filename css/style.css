@@ -296,6 +296,8 @@ body[data-phase="landed"] #next { display: block; }
 }
 .share .btn { padding: 12px 20px 16px; font-size: 36px; }
 .countdown { color: var(--dim); margin: 14px 0 0; }
+.today { margin: 14px 0 18px; }
+.today .btn { display: block; text-align: center; text-decoration: none; }
 .countdown span { color: var(--ink); font-variant-numeric: tabular-nums; font-weight: 700; }
 
 .row { border-top: 1px solid var(--rule); }
