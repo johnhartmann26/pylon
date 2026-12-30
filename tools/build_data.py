@@ -3,6 +3,7 @@
 
 Sources (cached in .cache/, which is gitignored):
   - nflverse season rosters 1920-2025  (who played where, position, college, birth date)
+  - nflverse combine.csv               (combine and pro day numbers, draft classes 2000 on)
   - nflverse players.csv               (IDs and draft info for 1970+)
   - Wikidata                           (Pro Football Reference ID -> English Wikipedia article)
   - Wikipedia pageviews                (fetched separately by tools/fetch_pageviews.py)
@@ -51,6 +52,7 @@ def fetch_sources():
         download(f"{rel}/rosters/roster_{y}.csv", os.path.join(CACHE, "rosters", f"roster_{y}.csv"))
     download(f"{rel}/players/players.csv", os.path.join(CACHE, "players.csv"))
     download(f"{rel}/draft_picks/draft_picks.csv", os.path.join(CACHE, "draft_picks.csv"))
+    download(f"{rel}/combine/combine.csv", os.path.join(CACHE, "combine.csv"))
     for y in range(LAST_SEASON - 3, LAST_SEASON + 1):
         download(f"{rel}/stats_player/stats_player_reg_{y}.csv", os.path.join(CACHE, "stats", f"stats_player_reg_{y}.csv"))
     wd = os.path.join(CACHE, "wikidata.csv")
@@ -172,6 +174,67 @@ class DSU:
         ra, rb = self.find(a), self.find(b)
         if ra != rb:
             self.p[rb] = ra
+
+
+# Combine position -> the game positions he may have ended up at, as evidence that a name match is him.
+COMBINE_POS = {
+    "QB": "QW", "RB": "RW", "FB": "RTL", "WR": "WBTR", "TE": "TOWR", "OT": "OD", "OG": "OD", "C": "O", "G": "O", "OL": "O",
+    "DE": "DL", "DT": "DO", "DL": "DL", "EDGE": "DL", "OLB": "LDB", "ILB": "L", "LB": "LDB",
+    "CB": "BW", "CB/WR": "BW", "S": "BL", "SAF": "BL", "DB": "BL", "K": "KP", "P": "KP", "LS": "SOTL",
+}
+
+
+def combine_results(players):
+    """Player key -> [40 time, bench reps, vertical, broad jump, weight], 0 where he has no number.
+
+    nflverse combine results, draft classes 2000 on. Some numbers come from pro days: all of 2021,
+    when there was no combine, and a few others. A row belongs to a player who entered the league
+    around that year and shares its Pro Football Reference id, or its name plus school or position.
+    """
+    school = lambda c: norm(re.sub(r"\bSt\.", "State", re.sub(r"\bCol\.", "College", c)))
+    by_pfr, by_name, by_last = defaultdict(set), defaultdict(set), defaultdict(set)
+    for k, p in players.items():
+        if "display" not in p or not p["seasons"]:
+            continue
+        for i in p["pfr"]:
+            by_pfr[i].add(k)
+        for n in p["names"]:
+            by_name[norm(n).replace(" ", "")].add(k)
+            by_last[norm(n).split(" ")[-1]].add(k)
+    found, unmatched = defaultdict(list), []
+    with open(os.path.join(CACHE, "combine.csv"), newline="") as fh:
+        for r in csv.DictReader(fh):
+            nums = [float(r[c] or 0) for c in ("forty", "bench", "vertical", "broad_jump")]
+            if not any(nums):
+                continue
+            y, name = int(r["season"]), norm(r["player_name"])
+            entered = lambda k: y - 1 <= min(players[k]["seasons"]) <= y + 4
+            surname = lambda k: any(norm(n).split(" ")[-1] == name.split(" ")[-1] for n in players[k]["names"])
+            same_school = lambda k: school(r["school"]) in {school(c) for c in players[k]["college"]}
+            same_pos = lambda k: bool(players[k]["pos"]) and players[k]["pos"].most_common(1)[0][0] in COMBINE_POS[r["pos"]]
+            named = [k for k in by_name.get(name.replace(" ", ""), ()) if entered(k)]
+            short = lambda k: any(norm(n)[:3] == name[:3] for n in players[k]["names"])  # Brad, Bradley
+            tries = [
+                [k for k in by_pfr.get(r["pfr_id"], ()) if entered(k) and (surname(k) or same_school(k) and same_pos(k))],
+                [k for k in named if same_school(k) and same_pos(k)],
+                [k for k in named if same_school(k)],
+                [k for k in named if same_pos(k)],
+                [k for k in by_last.get(name.split(" ")[-1], ()) if entered(k) and short(k) and same_school(k) and same_pos(k)],
+            ]
+            rank, ks = next(((-i, ks) for i, ks in enumerate(tries) if len(ks) == 1), (0, []))
+            if len(ks) == 1:
+                found[ks[0]].append((rank, nums + [float(r["wt"] or 0)]))
+            elif r["draft_ovr"]:
+                unmatched.append((int(r["draft_ovr"]), y, r["player_name"], r["pos"], r["school"]))
+    out = {}
+    for k, rows in found.items():
+        best = [n for rank, n in rows if rank == max(rows)[0]]
+        if len(best) == 1:
+            out[k] = [int(v) if v == int(v) else v for v in best[0]]
+    print(len(out), "players with combine numbers;", len(unmatched), "drafted players unmatched", file=sys.stderr)
+    for u in sorted(unmatched)[:int(os.environ.get("SHOW_UNMATCHED", 0))]:
+        print("  unmatched", *u, file=sys.stderr)
+    return out
 
 
 def recent_producers():
@@ -396,9 +459,10 @@ def main():
                 if key:
                     resume[key] = max(resume.get(key, 0), val)
 
+    combine = combine_results(players)
     out = []
     matched = 0
-    for p in players.values():
+    for k, p in players.items():
         if "display" not in p or not p["seasons"]:
             continue
         rec = match(p)
@@ -436,6 +500,7 @@ def main():
             "y0": seasons[0], "y1": seasons[-1], "ns": len(seasons),
             "c": [c for c, _ in p["college"].most_common()],
             "dr": p.get("draft_round", 0),
+            "cb": combine.get(k),
         })
     print(len(out), "players,", matched, "matched to Wikipedia", file=sys.stderr)
     apply_familiarity(out)
@@ -465,6 +530,8 @@ def main():
         "ns": [x["ns"] for x in out],
         # -1 for none known, an index for one school, a list of them for more.
         "college": [-1 if not x["c"] else cidx[x["c"][0]] if len(x["c"]) == 1 else [cidx[c] for c in x["c"]] for x in out],
+        # [40 time, bench reps, vertical, broad jump, weight] going into the draft; 0 = no number.
+        "combine": {i: x["cb"] for i, x in enumerate(out) if x["cb"]},
     }
     js = ("// Generated by tools/build_data.py. Do not edit by hand.\n"
           "// Sources: nflverse rosters 1920-2026, Wikidata, Wikipedia pageviews.\n"

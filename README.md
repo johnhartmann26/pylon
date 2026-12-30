@@ -41,6 +41,8 @@ Hand ratings in `tools/familiarity.csv` (1-5) set each player's band. Anyone wit
 
 Colleges come from the same rosters. `tools/colleges.csv` folds different spellings of one school together (Louisiana State = LSU), and a player who transferred counts for every school he attended.
 
+Combine numbers come from nflverse's combine file: draft classes since 2000, including pro day numbers for 2021, when there was no combine, and for a few other players. `build_data.py` matches them by Pro Football Reference ID, then by name plus school or position. About 7,100 players have at least one number.
+
 ## Data editions
 
 A puzzle keeps the player data it launched with. `index.html` loads `js/players-data-2025.js` for Nos. 1-4, `js/players-data-7.js` for Nos. 5-7, `js/players-data-15.js` for Nos. 8-15 and `js/players-data.js` from No. 16 on. To ship a data update without changing a day already in play, freeze the current file under a new name and add a line to that loader.
@@ -57,6 +59,6 @@ A puzzle keeps the player data it launched with. `index.html` loads `js/players-
 
 ## Prompts
 
-`CATALOG` in `engine.js` holds the prompt families. Each day draws one letter prompt, one team, two quirks (presidents, colors, jobs, animals, matching initials, Mc, short and long surnames, hyphens, Jr./III, journeymen, 15-season careers, kickers and punters, one-season careers), plus one each from team mixes (position on a team, or two teams), people (first names, colleges) and position by decade (1990s on, since puzzle No. 15). Rotating categories walk a fixed shuffle, so a prompt returns only after the rest of its category has been used. Puzzle No. 1 is `LAUNCH` (2026-12-15).
+`CATALOG` in `engine.js` holds the prompt families. Each day draws one letter prompt, one team, two quirks (presidents, colors, jobs, animals, matching initials, Mc, short and long surnames, hyphens, Jr./III, journeymen, 15-season careers, kickers and punters, one-season careers), plus one each from team mixes (position on a team, or two teams), people (first names, colleges) and position by decade (1990s on, since puzzle No. 15). Every third day from No. 17 on, a combine prompt (40 time, bench press, vertical, broad jump) stands in for one of the quirks; a miss shows the player's real number. Rotating categories walk a fixed shuffle, so a prompt returns only after the rest of its category has been used. Puzzle No. 1 is `LAUNCH` (2026-12-15).
 
 `js/themes.js` holds 30 themes, enough through July 18, 2027; after that they start over from the first. Add new ones at the end. A theme can use any prompt in `CATALOG` plus the extra families in `themeSpecs` (any college, last-name initials, the 2020s, one-franchise careers). Don't add those to `CATALOG`: any change there reshuffles every daily puzzle. Opened from disk or localhost, `index.html?n=20` plays a puzzle before its day.

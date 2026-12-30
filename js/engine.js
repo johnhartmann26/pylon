@@ -200,10 +200,11 @@
       colleges: (id) => [P.college[id]].flat().filter((c) => c >= 0).map((c) => P.colleges[c]),
       wentTo: (id, c) => (Array.isArray(P.college[id]) ? P.college[id].includes(c) : P.college[id] === c),
       years: (id) => (P.y0[id] === P.y1[id] ? `${P.y0[id]}` : `${P.y0[id]}–${P.y1[id]}`),
-      card(id) {
+      // `prompt` adds the number it asks about, on the prompts that have one.
+      card(id, prompt) {
         const teams = db.teamsOf(id).map(nick);
         const shown = teams.length > 4 ? `${teams.slice(0, 4).join(", ")} +${teams.length - 4}` : teams.join(", ");
-        return [db.position(id), shown, db.years(id)].filter(Boolean).join(" · ");
+        return [db.position(id), shown, db.years(id), prompt && prompt.fact && prompt.fact(db, id)].filter(Boolean).join(" · ");
       },
       teamNick: nick,
     };
@@ -267,6 +268,31 @@
     id: `decade-${d}-${p}`, decade: d, q: `Name a ${label} who played in the ${d}s.`, test: (db, id) => db.P.pos[id] === p && db.P.y0[id] <= d + 9 && db.P.y1[id] >= d,
   });
 
+  // Combine prompts, from puzzle No. 17 on. P.combine holds [40 time, bench reps, vertical, broad jump,
+  // weight] per player, 0 where he has no number; older data editions have none. `fact` is the number a
+  // prompt is about, shown on a miss and on the answer boards.
+  const DRILLS = [
+    { shown: (v) => `ran a ${v.toFixed(2)}`, none: "no 40 time on record" },
+    { shown: (v) => `${v} bench reps`, none: "no bench press on record" },
+    { shown: (v) => `${v}-inch vertical`, none: "no vertical on record" },
+    { shown: (v) => `${Math.floor(v / 12)}'${v % 12}" broad jump`, none: "no broad jump on record" },
+  ];
+  const [FORTY, BENCH, VERTICAL, BROAD] = [0, 1, 2, 3];
+  const WEIGHT = 4;
+  const measured = (db, id) => (db.P.combine && db.P.combine[id]) || [0, 0, 0, 0, 0];
+  const combineSpec = (id, q, drill, fits, { pos, minWeight = 0 } = {}) => ({
+    id: `combine-${id}`, q, note: "At the combine or a pro day, 2000 on.",
+    test: (db, i) => {
+      const m = measured(db, i);
+      return m[drill] > 0 && fits(m[drill]) && (!pos || db.P.pos[i] === pos) && m[WEIGHT] >= minWeight;
+    },
+    fact: (db, i) => {
+      const m = measured(db, i);
+      const number = m[drill] ? DRILLS[drill].shown(m[drill]) : DRILLS[drill].none;
+      return minWeight && m[WEIGHT] ? `${m[WEIGHT]} lb, ${number}` : number;
+    },
+  });
+
   // Prompt catalogs. Each spec is { id, q, note?, test(db, id) }. Adding, removing or reordering
   // entries reshuffles every daily puzzle, past ones included.
   const CATALOG = {
@@ -311,6 +337,18 @@
       { id: "specialists", q: "Name an NFL kicker or punter.", test: (db, id) => db.P.pos[id] === "K" || db.P.pos[id] === "P" },
       { id: "one-season", q: "Name a player whose whole NFL career was one season.", test: (db, id) => db.P.ns[id] === 1 },
     ],
+    combine: () => [
+      combineSpec("fast", "Name a player who ran the 40 in under 4.4 seconds.", FORTY, (v) => v < 4.4),
+      combineSpec("strong", "Name a player who did 30 or more reps on the bench press.", BENCH, (v) => v >= 30),
+      combineSpec("slow-qb", "Name a QB who ran the 40 in 4.9 seconds or slower.", FORTY, (v) => v >= 4.9, { pos: "Q" }),
+      combineSpec("vertical", "Name a player with a vertical jump of 40 inches or more.", VERTICAL, (v) => v >= 40),
+      combineSpec("fast-300", "Name a 300-pounder who ran the 40 in under 5 seconds.", FORTY, (v) => v < 5, { minWeight: 300 }),
+      combineSpec("slow-rb", "Name an RB who ran the 40 in 4.6 seconds or slower.", FORTY, (v) => v >= 4.6, { pos: "R" }),
+      combineSpec("broad", "Name a player with a broad jump of 10'10\" or more.", BROAD, (v) => v >= 130),
+      combineSpec("weak", "Name a player who did 12 or fewer reps on the bench press.", BENCH, (v) => v <= 12),
+      combineSpec("slow-wr", "Name a WR who ran the 40 in 4.6 seconds or slower.", FORTY, (v) => v >= 4.6, { pos: "W" }),
+      combineSpec("slow", "Name a player who ran the 40 in 5.3 seconds or slower.", FORTY, (v) => v >= 5.3),
+    ],
   };
   // Daily lineup. Rotating categories walk a fixed shuffle of their catalog, so a prompt
   // returns only after the whole catalog has been used. Drawn categories pick at random.
@@ -323,6 +361,17 @@
     { cat: "era" },
   ];
   const MIN_POOL = 30;
+
+  // From No. 17 on, every third day a combine prompt, in catalog order, stands in for one of the two
+  // quirks (first one, then the other, so no quirk is always the one left out).
+  const FIRST_COMBINE = 17;
+  const COMBINE_EVERY = 3;
+  function combineFor(db, n) {
+    const turn = (n - FIRST_COMBINE) / COMBINE_EVERY;
+    if (turn < 0 || !Number.isInteger(turn)) return null;
+    const list = CATALOG.combine(db);
+    return { spec: list[turn % list.length], slot: turn % 2 };
+  }
 
   // ---------------------------------------------------------------- seeded random
 
@@ -472,9 +521,11 @@
     for (const { cat, rotate } of LINEUP) {
       const list = catalog(db, cat);
       if (rotate) {
+        const combine = cat === "quirk" ? combineFor(db, n) : null;
         let picked = 0;
         for (let k = 0; picked < rotate && k < list.length; k++) {
-          if (take(list[(((n * rotate + k) % list.length) + list.length) % list.length])) picked++;
+          if (combine && combine.slot === k && take(combine.spec)) picked++;
+          else if (take(list[(((n * rotate + k) % list.length) + list.length) % list.length])) picked++;
         }
       } else {
         for (let attempt = 0; attempt < 20; attempt++) {

@@ -394,3 +394,33 @@ test("a data update leaves the puzzles already played alone", () => {
   const puzzle = E.puzzleFor(db15, 15);
   assert.deepEqual(puzzle.map((p) => `${p.id}:${p.size}:${p.counts[5]}`), ["pair-MIN-NYG:120:87", "college-syracuse:140:87", "team-WAS:2267:1928", "letter-q:443:372", "presidents:1166:995", "decade-1990-D:722:582", "initials-K:68:50"]);
 });
+
+test("combine prompts judge by the number and show it", () => {
+  const cases = [["fast", "DK Metcalf", "Tom Brady", "ran a 5.28"], ["strong", "Aaron Donald", "Christian McCaffrey", "10 bench reps"],
+    ["slow-qb", "Tom Brady", "Mike Vick", "ran a 4.33"], ["vertical", "Saquon Barkley", "Tom Brady", "24.5-inch vertical"],
+    ["slow-wr", "Cooper Kupp", "Randy Moss", "no 40 time on record"], ["broad", "Derrick Henry", "Tom Brady", "8'3\" broad jump"]];
+  for (const [id, fits, misses, fact] of cases) {
+    const p = prompt("combine", `combine-${id}`);
+    assert.equal(E.judge(db, p, fits).kind, "hit", `${fits}: ${p.q}`);
+    const r = E.judge(db, p, misses);
+    assert.equal(r.kind, "nofit", `${misses}: ${p.q}`);
+    assert.ok(db.card(r.ids[0], p).endsWith(` · ${fact}`), db.card(r.ids[0], p));
+  }
+  // Players who share a name keep their own numbers.
+  const forty = (name, pos) => db.byKey.get(E.nameKey(name)).filter((id) => P.pos[id] === pos).map((id) => (P.combine[id] || [0])[0]);
+  assert.ok(!forty("Lamar Jackson", "Q")[0], "the QB never ran; the Nebraska CB did");
+  assert.ok(forty("Jared Allen", "D").includes(4.72));
+});
+
+test("a combine prompt comes up every third day from No. 17, and no earlier puzzle has one", () => {
+  const combine = (n) => E.puzzleFor(n <= 15 ? db15 : db, n).filter((p) => p.id.startsWith("combine-")).map((p) => p.id);
+  for (let n = 1; n <= 16; n++) assert.deepEqual(combine(n), []);
+  const seen = [];
+  for (let n = 17; n <= 110; n++) {
+    const got = combine(n);
+    assert.equal(got.length, (n - 17) % 3 || E.themeFor(n) ? 0 : 1, `No. ${n}`);
+    for (const id of got) assert.ok(!seen.slice(-7).includes(id), `${id} is back too soon on No. ${n}`);
+    seen.push(...got);
+  }
+  assert.equal(new Set(seen).size, E.CATALOG.combine(db).length);
+});

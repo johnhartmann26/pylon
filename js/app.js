@@ -350,7 +350,7 @@
       } else if (r.kind === "nofit") {
         const shown = r.ids.slice(0, 2);
         flag(`<p class="fb-line"><span class="tag tag-real">Real player</span>${readAs}Doesn't fit this prompt.</p>
-          ${shown.map((id) => `<p class="card"><b>${esc(db.P.name[id])}</b> ${esc(db.card(id))}</p>`).join("")}`);
+          ${shown.map((id) => `<p class="card"><b>${esc(db.P.name[id])}</b> ${esc(db.card(id, p))}</p>`).join("")}`);
         addMiss(r.readAs || text, "doesn't fit");
       } else if (r.kind === "used") {
         flag(`<p class="fb-line"><span class="tag tag-real">Already used</span>${esc(db.P.name[r.id])} counts once today.</p>`);
@@ -431,7 +431,7 @@
         return `<h3 class="tier-head"><span>${t.name}</span><span>${t.yards} yds · ${fmt(t.total)} ${t.total === 1 ? "name" : "names"}</span></h3>
           <ul class="tier-list">
             ${mine ? `<li class="mine"><span class="nm">${esc(mine.name)} <span class="you">You</span></span><span class="dt">No. ${fmt(mine.rank)} of ${fmt(mine.of)}</span></li>` : ""}
-            ${ex.map((id) => `<li><span class="nm">${esc(db.P.name[id])}</span><span class="dt">${esc(db.card(id))}</span></li>`).join("")}
+            ${ex.map((id) => `<li><span class="nm">${esc(db.P.name[id])}</span><span class="dt">${esc(db.card(id, p))}</span></li>`).join("")}
             ${more > 0 ? `<li class="more">and ${fmt(more)} more</li>` : ""}
           </ul>`;
       })
@@ -472,7 +472,7 @@
         <div class="call-card">
           <p class="call-yds t${play.tier}">${play.yards ? `+${play.yards}` : "0"} yds${play.yards >= TD_YARDS ? " · Touchdown" : ""}</p>
           ${play.name || bonusPlay ? `<p class="picked">${esc(db.P.name[who])}</p>
-            <p class="dt">${esc(db.card(who))}</p>` : ""}
+            <p class="dt">${esc(db.card(who, prompts[idx]))}</p>` : ""}
           ${bonusPlay ? (play.out === "wrong" ? `<p class="dt">You said ${esc(play.name)}</p>` : "") : play.name ? `<p class="dt">No. ${fmt(play.rank)} of ${fmt(play.of)} by fame${notes.length ? `. ${esc(notes.join(" "))}` : ""}</p>` : ""}
         </div>`;
       stage.yds.classList.remove("slam");
