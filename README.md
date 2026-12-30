@@ -18,6 +18,8 @@ Every player is **scored before kickoff** by how well known he is, so your yarda
 
 A global cap keeps household names out of the top tiers in huge pools (top 250 players max out at Short gain, top 1,200 at Chunk play, top 4,000 at Explosive). When several players share a name, the name scores as its best-known holder who fits.
 
+Sundays are themed, starting with a first one on No. 16 (December 30, 2026): one famous player fits all seven prompts. He is a checkdown every time, and everyone else counts once, because the prompts overlap. After the seventh play comes a bonus play: one guess at who he was, for 50 yards.
+
 A miss always says why: **Real player, doesn't fit** (with his position, teams and years) or **Not found**. One-letter typos are corrected automatically; anything further off, or a last name on its own, gets a "Did you mean?" with the clock stopped. A last name alone plays as typed when five or fewer players ever had it and one clearly fits ("Ingold"), unless he would be a deep ball; those take the full name. Nothing is suggested while typing; common nicknames fold together (Mike = Michael, Bill = William).
 
 ## Run
@@ -37,13 +39,16 @@ python3 tools/build_data.py       # rebuilds js/players-data.js from .cache/
 
 Hand ratings in `tools/familiarity.csv` (1-5) set each player's band. Anyone with a starter-level season in the last four years (1,500 passing yards, 120 PPR points, 7 sacks, 4 interceptions or 110 tackles, from nflverse season stats) counts as at least a 2, so a productive current player is never a deep ball.
 
+Colleges come from the same rosters. `tools/colleges.csv` folds different spellings of one school together (Louisiana State = LSU), and a player who transferred counts for every school he attended.
+
 ## Data editions
 
-A puzzle keeps the player data it launched with. `index.html` loads `js/players-data-2025.js` for Nos. 1-4, `js/players-data-7.js` for Nos. 5-7 and `js/players-data.js` from No. 8 on. To ship a data update without changing a day already in play, freeze the current file under a new name and add a line to that loader.
+A puzzle keeps the player data it launched with. `index.html` loads `js/players-data-2025.js` for Nos. 1-4, `js/players-data-7.js` for Nos. 5-7, `js/players-data-15.js` for Nos. 8-15 and `js/players-data.js` from No. 16 on. To ship a data update without changing a day already in play, freeze the current file under a new name and add a line to that loader.
 
 ## Files
 
 - `js/engine.js`: name lookup, prompt catalogs, the daily lineup, tiering, calendar, share text.
+- `js/themes.js`: the themed puzzles, one line each: the player and his seven prompts, in order.
 - `js/players-data.js`: generated player table (names, fame, position, franchises, seasons, college).
 - `js/app.js`: the UI and the flow of a play. Progress is saved per puzzle in `localStorage`.
 - `js/field.js`: the pixel field, drawn on a canvas: camera, throw, landing, confetti.
@@ -53,3 +58,5 @@ A puzzle keeps the player data it launched with. `index.html` loads `js/players-
 ## Prompts
 
 `CATALOG` in `engine.js` holds the prompt families. Each day draws one letter prompt, one team, two quirks (presidents, colors, jobs, animals, matching initials, Mc, short and long surnames, hyphens, Jr./III, journeymen, 15-season careers, kickers and punters, one-season careers), plus one each from team mixes (position on a team, or two teams), people (first names, colleges) and position by decade (1990s on, since puzzle No. 15). Rotating categories walk a fixed shuffle, so a prompt returns only after the rest of its category has been used. Puzzle No. 1 is `LAUNCH` (2026-12-15).
+
+`js/themes.js` holds 30 themes, enough through July 18, 2027; after that they start over from the first. Add new ones at the end. A theme can use any prompt in `CATALOG` plus the extra families in `themeSpecs` (any college, last-name initials, the 2020s, one-franchise careers). Don't add those to `CATALOG`: any change there reshuffles every daily puzzle. Opened from disk or localhost, `index.html?n=20` plays a puzzle before its day.

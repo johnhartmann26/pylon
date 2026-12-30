@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Jersey+10&family=Barlow+Semi+Condensed:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/style.css?v=20261229">
+  <link rel="stylesheet" href="css/style.css?v=20261230">
 </head>
 <body data-phase="intro">
   <canvas id="field" aria-hidden="true"></canvas>
@@ -27,22 +27,25 @@
   </footer>
 
   <script src="js/teams.js?v=20261227"></script>
+  <script src="js/themes.js?v=20261230"></script>
   <script>
     // Player data by edition. A puzzle keeps the data it launched with, so a data update never
     // changes a day that has already been played. Nos. 1-4 ran on the 2025 data,
-    // Nos. 5-7 on the first 2026 data (young players' readership partly estimated).
+    // Nos. 5-7 on the first 2026 data (young players' readership partly estimated), Nos. 8-15 on data
+    // that listed some colleges under two names.
     (function () {
       var asked = Number(new URLSearchParams(location.search).get("n"));
       var day = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
       var today = Math.round((Date.parse(day) - Date.parse("2026-12-15")) / 864e5) + 1;
-      var n = Number.isInteger(asked) && asked >= 1 && asked <= today ? asked : today;
-      var src = n <= 4 ? "js/players-data-2025.js" : n <= 7 ? "js/players-data-7.js" : "js/players-data.js";
+      var newest = ["", "localhost", "127.0.0.1"].includes(location.hostname) ? Infinity : today; // as in app.js
+      var n = Number.isInteger(asked) && asked >= 1 && asked <= newest ? asked : today;
+      var src = n <= 4 ? "js/players-data-2025.js" : n <= 7 ? "js/players-data-7.js" : n <= 15 ? "js/players-data-15.js" : "js/players-data.js";
       document.write('<script src="' + src + '"><\/script>');
     })();
   </script>
-  <script src="js/engine.js?v=20261228"></script>
+  <script src="js/engine.js?v=20261230"></script>
   <script src="js/sound.js?v=20261227"></script>
   <script src="js/field.js?v=20261227"></script>
-  <script src="js/app.js?v=20261229"></script>
+  <script src="js/app.js?v=20261230"></script>
 </body>
 </html>

@@ -4,6 +4,7 @@ const E = require("../js/engine.js");
 const P = require("../js/players-data.js");
 
 const db = E.createDB(P);
+const db15 = E.createDB(require("../js/players-data-15.js")); // the edition behind Nos. 8-15
 const spec = (cat, id) => E.CATALOG[cat](db).find((s) => s.id === id);
 const prompt = (cat, id) => E.buildPrompt(db, spec(cat, id));
 const steelers = prompt("team", "team-PIT");
@@ -319,4 +320,77 @@ test("a rare last name plays when it is clear who is meant, but never for a deep
       if (hit.kind === "hit") assert.ok(hit.score.tier < 5, `${p.id}: ${k} is a deep ball`);
     }
   }
+});
+
+test("themed Sundays: one famous player fits every prompt, and only he does", () => {
+  E.THEMES.forEach((theme, i) => {
+    const n = E.themeDay(i);
+    assert.equal(E.themeFor(n), theme);
+    if (i) assert.equal(E.dateForPuzzle(n).getUTCDay(), 0, `No. ${n} is a Sunday`);
+    const puzzle = E.puzzleFor(db, n);
+    const { anchor } = puzzle[0];
+    assert.equal(P.name[anchor], theme.player);
+    assert.equal(new Set(theme.prompts).size, E.PLAYS_PER_DAY, theme.player);
+    assert.deepEqual(puzzle.map((p) => p.id), theme.prompts);
+    for (const p of puzzle) {
+      const r = E.judge(db, p, theme.player);
+      assert.equal(r.kind, "hit", `${theme.player}: ${p.q}`);
+      assert.equal(r.score.id, anchor);
+      assert.equal(r.score.tier, 1, `${theme.player}: ${p.q}`);
+      assert.ok(r.score.rank <= 10, `${theme.player} is not an obvious answer to ${p.q}`);
+      assert.ok(p.size >= 30 && p.counts[5] >= 15, `${p.id}: ${p.size} answers, ${p.counts[5]} deep`);
+      assert.equal(p.counts.reduce((a, b) => a + b), p.size);
+      assert.ok(!(p.decade < 1990), p.q);
+    }
+    assert.deepEqual([...puzzle[0].valid].filter((id) => puzzle.every((p) => p.valid.has(id))), [anchor], theme.player);
+    // No prompt comes back within two days, in either direction.
+    for (let d = 1; d <= 2; d++) for (const m of [n - d, n + d]) {
+      for (const p of E.puzzleFor(m <= 15 ? db15 : db, m)) assert.ok(!theme.prompts.includes(p.id), `${p.id} on days ${n} and ${m}`);
+    }
+  });
+  assert.deepEqual([...Array(27)].map((_, i) => i + 1).filter((n) => E.themeFor(n)), [16, 20, 27]);
+});
+
+test("on a themed puzzle everyone but the theme player counts once", () => {
+  const [, byDecade, , , , atTB, atNE] = E.puzzleFor(db, 16);
+  const brady = E.judge(db, atTB, "Tom Brady").score.id;
+  const gronk = E.judge(db, atTB, "Rob Gronkowski").score.id;
+  assert.equal(E.judge(db, atNE, "Tom Brady", [brady, brady]).kind, "hit");
+  assert.equal(E.judge(db, byDecade, "Tom Brady", [brady]).kind, "hit");
+  assert.equal(E.judge(db, atNE, "Rob Gronkowski", [brady]).kind, "hit");
+  assert.deepEqual(E.judge(db, atNE, "Rob Gronkowski", [gronk]), { kind: "used", id: gronk });
+  // Ordinary puzzles are unchanged: a name can come up twice.
+  assert.equal(E.judge(db, prompt("team", "team-NE"), "Rob Gronkowski", [gronk]).kind, "hit");
+});
+
+test("the bonus play takes the theme player and nobody else", () => {
+  E.THEMES.forEach((theme, i) => {
+    const bonus = E.bonusPrompt(db, E.puzzleFor(db, E.themeDay(i)));
+    assert.equal(bonus.size, 1);
+    assert.equal(E.judge(db, bonus, theme.player).kind, "hit", theme.player);
+    const other = theme.player === "Eli Manning" ? "Joe Montana" : "Eli Manning";
+    assert.equal(E.judge(db, bonus, other).kind, "nofit");
+  });
+  const plays = Array.from({ length: 7 }, () => ({ yards: 5 }));
+  assert.equal(E.summarize(plays, { yards: 50 }).total, 85);
+  assert.equal(E.summarize(plays, { yards: 50 }).max, 610);
+  assert.equal(E.summarize(plays).max, 560);
+  assert.equal(E.shareText(20, plays, "", { yards: 50 }), "Deep Ball No. 20\n85 yds · 0 TD\n⬜⬜⬜⬜⬜⬜⬜ ⭐");
+  assert.equal(E.shareText(20, plays, "", { yards: 0 }), "Deep Ball No. 20\n35 yds · 0 TD\n⬜⬜⬜⬜⬜⬜⬜ ⬛");
+});
+
+test("a school has one name, and transfers count for each of theirs", () => {
+  const college = (id) => E.buildPrompt(db, E.CATALOG.people(db).find((s) => s.id === `college-${id}`));
+  const fits = [["lsu", "Joe Burrow"], ["lsu", "Justin Jefferson"], ["lsu", "Ja'Marr Chase"], ["lsu", "Odell Beckham Jr."], ["miami", "Devin Hester"],
+    ["ohio-state", "Joe Burrow"], ["alabama", "Jalen Hurts"], ["oklahoma", "Jalen Hurts"], ["florida", "Cam Newton"], ["wisconsin", "Russell Wilson"], ["texas-a-and-m", "Kyler Murray"]];
+  for (const [school, name] of fits) assert.equal(E.judge(db, college(school), name).kind, "hit", `${name}: ${school}`);
+  assert.equal(E.judge(db, college("michigan"), "Joe Burrow").kind, "nofit");
+  assert.deepEqual(P.colleges.filter((c) => /;|&amp;|^(NA|Unknown|No College|)$/.test(c)), []);
+  assert.equal(new Set(P.colleges).size, P.colleges.length);
+});
+
+test("a data update leaves the puzzles already played alone", () => {
+  // No. 15, December 29, on the data it launched with.
+  const puzzle = E.puzzleFor(db15, 15);
+  assert.deepEqual(puzzle.map((p) => `${p.id}:${p.size}:${p.counts[5]}`), ["pair-MIN-NYG:120:87", "college-syracuse:140:87", "team-WAS:2267:1928", "letter-q:443:372", "presidents:1166:995", "decade-1990-D:722:582", "initials-K:68:50"]);
 });

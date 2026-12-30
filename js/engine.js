@@ -3,6 +3,7 @@
 (function (root) {
   const isNode = typeof module === "object" && module.exports;
   const TEAMS = isNode ? require("./teams.js") : root.DeepBall.TEAMS;
+  const THEMES = isNode ? require("./themes.js") : root.DeepBall.THEMES;
 
   const PLAYS_PER_DAY = 7;
   const PLAY_SECONDS = 25;
@@ -18,6 +19,7 @@
     { tier: 5, name: "Deep ball", yards: 80, emoji: "🏈" },
   ];
   const TD_YARDS = 80;
+  const BONUS_YARDS = 50; // themed puzzles: naming the player who fit every prompt
 
   // Scoring model. Each player has a familiarity score (fame / 100, about 0-5.5): hand ratings 1-5
   // set the band, data (Wikipedia readership, résumé) orders within it. For a prompt, a player's
@@ -194,7 +196,9 @@
       teamsOf: (id) => P.franchises.filter((_, b) => (P.teams[id] >> b) & 1),
       hasTeam: (id, code) => (P.teams[id] >> P.franchises.indexOf(code)) & 1,
       position: (id) => POSITIONS[P.pos[id]] || "",
-      college: (id) => (P.college[id] >= 0 ? P.colleges[P.college[id]] : ""),
+      // One index, or a list of them for a player who went to more than one school.
+      colleges: (id) => [P.college[id]].flat().filter((c) => c >= 0).map((c) => P.colleges[c]),
+      wentTo: (id, c) => (Array.isArray(P.college[id]) ? P.college[id].includes(c) : P.college[id] === c),
       years: (id) => (P.y0[id] === P.y1[id] ? `${P.y0[id]}` : `${P.y0[id]}–${P.y1[id]}`),
       card(id) {
         const teams = db.teamsOf(id).map(nick);
@@ -248,7 +252,23 @@
   const popcount = (m) => { let c = 0; while (m) { c += m & 1; m >>>= 1; } return c; };
   const lastIn = (list) => (db, id) => list.includes(db.last[id]);
 
-  // Prompt catalogs. Each spec is { id, q, note?, test(db, id) }.
+  // Prompt families shared by the daily catalog and the themes.
+  const teamPosSpec = (db, t, [p, label]) => ({ id: `teampos-${t}-${p}`, q: `Name a ${label} who played for the ${db.teamNick(t)}.`, note: FRANCHISE_NOTES[t] || "", teams: [t], homeTeam: t, test: (db, id) => db.P.pos[id] === p && db.hasTeam(id, t) });
+  const namedSpec = (f) => {
+    const canon = CANON_FIRST.get(f.toLowerCase()) || f.toLowerCase();
+    const group = NICKNAMES.find((g) => g[0] === canon);
+    const note = group ? `Any form counts: ${group.map((g) => g[0].toUpperCase() + g.slice(1)).join(", ")}.` : "";
+    return { id: `named-${canon}`, named: canon, q: `Name an NFL player named ${f}.`, note, test: (db, id) => db.first[id] === canon };
+  };
+  const collegeSpec = (c, i) => ({
+    id: `college-${normalize(c).replace(/ /g, "-")}`, q: `Name an NFL player who went to ${c}.`, note: "College data covers most players since the 1970s.", test: (db, id) => db.wentTo(id, i),
+  });
+  const decadeSpec = (d, [p, label]) => ({
+    id: `decade-${d}-${p}`, decade: d, q: `Name a ${label} who played in the ${d}s.`, test: (db, id) => db.P.pos[id] === p && db.P.y0[id] <= d + 9 && db.P.y1[id] >= d,
+  });
+
+  // Prompt catalogs. Each spec is { id, q, note?, test(db, id) }. Adding, removing or reordering
+  // entries reshuffles every daily puzzle, past ones included.
   const CATALOG = {
     letter: () => LETTERS.map((L) => {
       const l = L.toLowerCase();
@@ -260,9 +280,7 @@
     teamMix: (db) => {
       const out = [];
       for (const t of db.P.franchises) {
-        for (const [p, label] of POS_PROMPTS.slice(0, 5)) {
-          out.push({ id: `teampos-${t}-${p}`, q: `Name a ${label} who played for the ${db.teamNick(t)}.`, note: FRANCHISE_NOTES[t] || "", teams: [t], homeTeam: t, test: (db, id) => db.P.pos[id] === p && db.hasTeam(id, t) });
-        }
+        for (const pos of POS_PROMPTS.slice(0, 5)) out.push(teamPosSpec(db, t, pos));
       }
       const fr = db.P.franchises;
       for (let i = 0; i < fr.length; i++) for (let j = i + 1; j < fr.length; j++) {
@@ -272,19 +290,10 @@
       return out;
     },
     people: (db) => [
-      ...[...new Set(FIRST_NAMES)].map((f) => {
-        const canon = CANON_FIRST.get(f.toLowerCase()) || f.toLowerCase();
-        const group = NICKNAMES.find((g) => g[0] === canon);
-        const note = group ? `Any form counts: ${group.map((g) => g[0].toUpperCase() + g.slice(1)).join(", ")}.` : "";
-        return { id: `named-${canon}`, named: canon, q: `Name an NFL player named ${f}.`, note, test: (db, id) => db.first[id] === canon };
-      }),
-      ...db.P.colleges.slice(0, 40).map((c) => ({
-        id: `college-${normalize(c).replace(/ /g, "-")}`, q: `Name an NFL player who went to ${c}.`, note: "College data covers most players since the 1970s.", test: (db, id) => db.college(id) === c,
-      })),
+      ...[...new Set(FIRST_NAMES)].map(namedSpec),
+      ...db.P.colleges.slice(0, 40).map(collegeSpec),
     ],
-    era: () => DECADES.flatMap((d) => POS_PROMPTS.map(([p, label]) => ({
-      id: `decade-${d}-${p}`, decade: d, q: `Name a ${label} who played in the ${d}s.`, test: (db, id) => db.P.pos[id] === p && db.P.y0[id] <= d + 9 && db.P.y1[id] >= d,
-    }))),
+    era: () => DECADES.flatMap((d) => POS_PROMPTS.map((pos) => decadeSpec(d, pos))),
     quirk: () => [
       { id: "presidents", aboutLast: true, q: "Name an NFL player who shares a last name with a U.S. president.", test: (db, id) => PRESIDENTS.includes(db.last[id]) || db.norm[id].endsWith(" van buren") },
       { id: "colors", aboutLast: true, q: "Name an NFL player whose last name is a color.", note: "Black, Blue, Brown, Gold, Gray, Green, Orange, Red, Silver, White and the like.", test: lastIn(COLORS) },
@@ -395,9 +404,61 @@
     if (!c[cat]) c[cat] = rng(0x51ed270b ^ cat.length * 7919).sample(CATALOG[cat](db), Infinity);
     return c[cat];
   }
+  // ---------------------------------------------------------------- themes
+
+  // One famous player (the anchor) fits all seven prompts. The first theme ran on No. 16, a Wednesday;
+  // from No. 20 on, every Sunday takes the next one.
+  const FIRST_THEME = 16;
+  const FIRST_THEMED_SUNDAY = 20;
+  const themeDay = (i) => (i === 0 ? FIRST_THEME : FIRST_THEMED_SUNDAY + 7 * (i - 1)); // puzzle number of the i-th theme
+  function themeFor(n) {
+    if (n === FIRST_THEME) return THEMES[0];
+    const weeks = (n - FIRST_THEMED_SUNDAY) / 7;
+    return weeks >= 0 && Number.isInteger(weeks) ? THEMES[(weeks + 1) % THEMES.length] : null;
+  }
+
+  // Everything a theme can ask: the daily catalog plus families only themes use, by prompt id.
+  const themeSpecCache = new WeakMap();
+  function themeSpecs(db) {
+    if (!themeSpecCache.has(db)) {
+      const specs = [
+        ...Object.values(CATALOG).flatMap((list) => list(db)),
+        ...["Aaron", "Adrian", "Andrew", "Brett", "Calvin", "Cam", "Christian", "Jerome", "Patrick", "Randy"].map(namedSpec),
+        ...db.P.colleges.map(collegeSpec),
+        ...POS_PROMPTS.map((pos) => decadeSpec(2020, pos)),
+        ...db.P.franchises.flatMap((t) => POS_PROMPTS.slice(5).map((pos) => teamPosSpec(db, t, pos))),
+        ...Array.from("ABCDEFGHIJKLMNOPQRSTUVWXYZ", (L) => ({ id: `last-${L.toLowerCase()}`, q: `Name an NFL player whose last name starts with ${L}.`, test: (db, id) => db.last[id][0] === L.toLowerCase() })),
+        { id: "onefranchise", q: "Name a player who spent his whole NFL career with one franchise.", note: "Active players count.", test: (db, id) => popcount(db.P.teams[id]) === 1 },
+      ];
+      const byId = new Map();
+      for (const s of specs) if (!byId.has(s.id)) byId.set(s.id, s);
+      themeSpecCache.set(db, byId);
+    }
+    return themeSpecCache.get(db);
+  }
+
+  // The anchor is the answer everyone will think of, so he is a checkdown on every prompt, whatever
+  // the prompt alone would make him. Nobody else's yardage changes.
+  function themedPuzzle(db, theme) {
+    const anchor = Math.min(...db.byKey.get(nameKey(theme.player)));
+    return theme.prompts.map((pid) => {
+      const prompt = buildPrompt(db, themeSpecs(db).get(pid));
+      const a = prompt.answers[prompt.byKey.get(db.key[anchor])];
+      prompt.counts[a.tier]--;
+      a.tier = 1;
+      prompt.counts[1]++;
+      return { ...prompt, anchor };
+    });
+  }
+
+  // The play after the last one: name the anchor. Judged like any prompt, with one right answer.
+  const bonusPrompt = (db, puzzle) => buildPrompt(db, { id: "bonus", q: "Who fits all seven prompts?", test: (_, id) => id === puzzle[0].anchor });
+
   const usable = (p) => p.size >= MIN_POOL && p.counts[5] >= 5;
 
   function puzzleFor(db, n) {
+    const theme = themeFor(n);
+    if (theme) return themedPuzzle(db, theme);
     const r = rng(0x9e3779b1 ^ Math.imul(n, 2654435761));
     const out = [];
     const teamsUsed = new Set();
@@ -440,6 +501,7 @@
   //   { kind: "ask", ids }                   not sure who is meant: "Did you mean ...?"
   //   { kind: "nofit", ids }                 real player(s), none fit this prompt
   //   { kind: "unknown" }                    no player by that name, even allowing for typos
+  //   { kind: "used", id }                   themed puzzles: already played on an earlier prompt
   // Each part of a corrected name has to be a plausible typo of the real part, not just the whole:
   // "Robert Rodriguez" is not Ruben Rodriguez, "Tony Ross" is not Anthony Moss.
   function partsMatch(db, t, cand) {
@@ -471,7 +533,15 @@
     return !db.keyLast.has(k) && db.last[best] !== k && best < db.byLast.get(k)[0] ? ids : null;
   }
 
-  function judge(db, prompt, input) {
+  // Themed prompts overlap, so one obscure teammate could answer several. There, everyone but the
+  // anchor counts once; `used` lists the players already taken today.
+  function judge(db, prompt, input, used = []) {
+    const r = judgeName(db, prompt, input);
+    if (r.kind !== "hit" || prompt.anchor === undefined) return r;
+    return r.score.id !== prompt.anchor && used.includes(r.score.id) ? { kind: "used", id: r.score.id } : r;
+  }
+
+  function judgeName(db, prompt, input) {
     const nameParts = (t, cand) => partsMatch(db, t, cand);
     const t = tokens(input);
     if (!t.length) return { kind: "empty" };
@@ -668,27 +738,29 @@
 
   // ---------------------------------------------------------------- results
 
-  function summarize(plays) {
+  // `bonus` is the bonus play of a themed puzzle, once made.
+  function summarize(plays, bonus) {
     return {
-      total: plays.reduce((s, p) => s + (p.yards || 0), 0),
+      total: plays.reduce((s, p) => s + (p.yards || 0), 0) + (bonus ? bonus.yards : 0),
       touchdowns: plays.filter((p) => p.yards >= TD_YARDS).length,
-      max: PLAYS_PER_DAY * TD_YARDS,
+      max: PLAYS_PER_DAY * TD_YARDS + (bonus ? BONUS_YARDS : 0),
     };
   }
   function playEmoji(play) {
     if (!play.yards) return "⬛";
     return TIERS.find((t) => t && t.yards === play.yards)?.emoji || "⬜";
   }
-  function shareText(n, plays, url) {
-    const s = summarize(plays);
-    const lines = [`Deep Ball No. ${n}`, `${s.total} yds · ${s.touchdowns} TD`, plays.map(playEmoji).join("")];
+  function shareText(n, plays, url, bonus) {
+    const s = summarize(plays, bonus);
+    const row = plays.map(playEmoji).join("") + (bonus ? ` ${bonus.yards ? "⭐" : "⬛"}` : "");
+    const lines = [`Deep Ball No. ${n}`, `${s.total} yds · ${s.touchdowns} TD`, row];
     if (url) lines.push(url);
     return lines.join("\n");
   }
 
   const api = {
-    PLAYS_PER_DAY, PLAY_SECONDS, LAUNCH, TIERS, TD_YARDS, CATALOG, INTRO_EXAMPLE,
-    normalize, nameKey, distance, createDB, buildPrompt, puzzleFor, judge, scoreOf, boardOf, rng,
+    PLAYS_PER_DAY, PLAY_SECONDS, LAUNCH, TIERS, TD_YARDS, CATALOG, THEMES, BONUS_YARDS, INTRO_EXAMPLE,
+    normalize, nameKey, distance, createDB, buildPrompt, puzzleFor, themeFor, themeDay, bonusPrompt, judge, scoreOf, boardOf, rng,
     easternDate, puzzleNumber, dateForPuzzle, secondsToMidnightEastern, summarize, playEmoji, shareText,
   };
   if (isNode) module.exports = api;
