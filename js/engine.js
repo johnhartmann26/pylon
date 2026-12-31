@@ -455,24 +455,30 @@
   }
   // ---------------------------------------------------------------- themes
 
-  // One famous player (the anchor) fits all seven prompts. The first theme ran on No. 16, a Wednesday;
-  // from No. 20 on, every Sunday takes the next one.
+  // One famous player (the anchor) fits all seven prompts. The first theme ran on No. 16. No. 17 was an
+  // ordinary puzzle, and from No. 18 on every day takes the next theme, starting over after the last.
   const FIRST_THEME = 16;
-  const FIRST_THEMED_SUNDAY = 20;
-  const themeDay = (i) => (i === 0 ? FIRST_THEME : FIRST_THEMED_SUNDAY + 7 * (i - 1)); // puzzle number of the i-th theme
+  const DAILY_THEMES = 18;
+  const themeDay = (i) => (i === 0 ? FIRST_THEME : DAILY_THEMES + i - 1); // puzzle number of the i-th theme
   function themeFor(n) {
     if (n === FIRST_THEME) return THEMES[0];
-    const weeks = (n - FIRST_THEMED_SUNDAY) / 7;
-    return weeks >= 0 && Number.isInteger(weeks) ? THEMES[(weeks + 1) % THEMES.length] : null;
+    return n >= DAILY_THEMES ? THEMES[(n - DAILY_THEMES + 1) % THEMES.length] : null;
   }
 
   // Everything a theme can ask: the daily catalog plus families only themes use, by prompt id.
   const themeSpecCache = new WeakMap();
+  // First names only themes ask for.
+  const THEME_NAMES = [
+    "Aaron", "Adrian", "Alex", "Andrew", "Barry", "Bo", "Brett", "Bruce", "Calvin", "Cam", "Chad", "Christian",
+    "Devin", "Doug", "Ed", "Frank", "George", "Greg", "Jalen", "Jared", "Jay", "Jerome", "John", "Jonathan",
+    "Kenneth", "Luke", "Mark", "Matt", "Nick", "Patrick", "Philip", "Randy", "Richard", "Rod", "Tim", "Todd",
+    "Ty", "Warren", "Zach",
+  ];
   function themeSpecs(db) {
     if (!themeSpecCache.has(db)) {
       const specs = [
         ...Object.values(CATALOG).flatMap((list) => list(db)),
-        ...["Aaron", "Adrian", "Andrew", "Brett", "Calvin", "Cam", "Christian", "Jerome", "Patrick", "Randy"].map(namedSpec),
+        ...THEME_NAMES.map(namedSpec),
         ...db.P.colleges.map(collegeSpec),
         ...POS_PROMPTS.map((pos) => decadeSpec(2020, pos)),
         ...db.P.franchises.flatMap((t) => POS_PROMPTS.slice(5).map((pos) => teamPosSpec(db, t, pos))),

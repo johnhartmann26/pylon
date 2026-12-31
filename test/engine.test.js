@@ -202,8 +202,14 @@ test("the how-to-play example lands one name in each tier", () => {
   });
 });
 
+// First-name prompts, from the daily catalog and the themes.
+const firstNamePrompts = () => {
+  const all = [...E.CATALOG.people(db), ...E.THEMES.flatMap((_, i) => E.puzzleFor(db, E.themeDay(i)))];
+  return [...new Map(all.filter((s) => s.id.startsWith("named-")).map((s) => [s.id, s])).values()];
+};
+
 test("a first name alone never answers a first-name prompt", () => {
-  for (const s of E.CATALOG.people(db)) {
+  for (const s of firstNamePrompts()) {
     const m = s.q.match(/named (\w+)/);
     if (!m) continue;
     const p = E.buildPrompt(db, s);
@@ -214,8 +220,7 @@ test("a first name alone never answers a first-name prompt", () => {
 // No first-name prompt can be browsed: a first name plus one or two letters never turns up a fit.
 // Slow, so it is cut into independent quarters that can run side by side.
 function browseCheck(part) {
-  const specs = E.CATALOG.people(db).filter((s) => s.id.startsWith("named-"));
-  for (const s of specs.filter((_, i) => i % 4 === part)) {
+  for (const s of firstNamePrompts().filter((_, i) => i % 4 === part)) {
     const n = s.q.match(/named (\w+)/)[1];
     const p = E.buildPrompt(db, s);
     for (const c of "abcdefghijklmnopqrstuvwxyz") {
@@ -312,21 +317,27 @@ test("a rare last name plays when it is clear who is meant, but never for a deep
   assert.notEqual(E.judge(db, steelers, "ingold").kind, "hit", "he never played there");
   assert.equal(P.name[E.judge(db, prompt("letter", "letter-v"), "favre").score.id], "Brett Favre");
 
-  for (const p of [both, letterZ, steelers, prompt("letter", "letter-u"), prompt("quirk", "initials")]) {
-    for (const k of db.byLast.keys()) {
+});
+
+// Every surname in the game against five prompts. Slow, so it is cut into independent eighths.
+const SURNAME_PARTS = 8;
+function surnameCheck(part) {
+  const surnames = [...db.byLast.keys()].filter((_, i) => i % SURNAME_PARTS === part);
+  for (const p of [prompt("teamMix", "pair-LAC-MIA"), letterZ, steelers, prompt("letter", "letter-u"), prompt("quirk", "initials")]) {
+    for (const k of surnames) {
       if (db.byKey.has(k) || !db.byLast.get(k).some((id) => p.valid.has(id))) continue;
       if (db.byLast.get(k).length > 5) continue;
       const hit = E.judge(db, p, k);
       if (hit.kind === "hit") assert.ok(hit.score.tier < 5, `${p.id}: ${k} is a deep ball`);
     }
   }
-});
+}
+for (let part = 0; part < SURNAME_PARTS; part++) test(`no last name alone scores a deep ball, part ${part + 1}`, () => surnameCheck(part));
 
-test("themed Sundays: one famous player fits every prompt, and only he does", () => {
+test("daily themes: one famous player fits every prompt, and only he does", () => {
   E.THEMES.forEach((theme, i) => {
     const n = E.themeDay(i);
     assert.equal(E.themeFor(n), theme);
-    if (i) assert.equal(E.dateForPuzzle(n).getUTCDay(), 0, `No. ${n} is a Sunday`);
     const puzzle = E.puzzleFor(db, n);
     const { anchor } = puzzle[0];
     assert.equal(P.name[anchor], theme.player);
@@ -343,12 +354,21 @@ test("themed Sundays: one famous player fits every prompt, and only he does", ()
       assert.ok(!(p.decade < 1990), p.q);
     }
     assert.deepEqual([...puzzle[0].valid].filter((id) => puzzle.every((p) => p.valid.has(id))), [anchor], theme.player);
-    // No prompt comes back within two days, in either direction.
-    for (let d = 1; d <= 2; d++) for (const m of [n - d, n + d]) {
-      for (const p of E.puzzleFor(m <= 15 ? db15 : db, m)) assert.ok(!theme.prompts.includes(p.id), `${p.id} on days ${n} and ${m}`);
-    }
   });
-  assert.deepEqual([...Array(27)].map((_, i) => i + 1).filter((n) => E.themeFor(n)), [16, 20, 27]);
+  assert.equal(new Set(E.THEMES.map((t) => t.player)).size, E.THEMES.length);
+});
+
+test("from No. 18 every day has a theme, and no prompt returns within nine days", () => {
+  for (let n = 1; n <= 500; n++) assert.equal(Boolean(E.themeFor(n)), n === 16 || n >= 18, `No. ${n}`);
+  assert.equal(E.easternDate(E.dateForPuzzle(18)), "2027-01-01");
+  assert.equal(E.themeFor(18 + E.THEMES.length - 1), E.THEMES[0], "starts over after the last");
+  const last = new Map();
+  for (let n = 16; n <= E.themeDay(E.THEMES.length - 1); n++) {
+    for (const { id } of E.puzzleFor(db, n)) {
+      assert.ok(!last.has(id) || n - last.get(id) > 9, `${id} on days ${last.get(id)} and ${n}`);
+      last.set(id, n);
+    }
+  }
 });
 
 test("on a themed puzzle everyone but the theme player counts once", () => {
@@ -412,15 +432,8 @@ test("combine prompts judge by the number and show it", () => {
   assert.ok(forty("Jared Allen", "D").includes(4.72));
 });
 
-test("a combine prompt comes up every third day from No. 17, and no earlier puzzle has one", () => {
-  const combine = (n) => E.puzzleFor(n <= 15 ? db15 : db, n).filter((p) => p.id.startsWith("combine-")).map((p) => p.id);
+test("no puzzle before No. 17 has a combine prompt", () => {
+  const combine = (n) => E.puzzleFor(n <= 15 ? db15 : db, n).filter((p) => p.id.startsWith("combine-"));
   for (let n = 1; n <= 16; n++) assert.deepEqual(combine(n), []);
-  const seen = [];
-  for (let n = 17; n <= 110; n++) {
-    const got = combine(n);
-    assert.equal(got.length, (n - 17) % 3 || E.themeFor(n) ? 0 : 1, `No. ${n}`);
-    for (const id of got) assert.ok(!seen.slice(-7).includes(id), `${id} is back too soon on No. ${n}`);
-    seen.push(...got);
-  }
-  assert.equal(new Set(seen).size, E.CATALOG.combine(db).length);
+  assert.equal(combine(17).length, 1);
 });

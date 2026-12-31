@@ -18,7 +18,7 @@ Every player is **scored before kickoff** by how well known he is, so your yarda
 
 A global cap keeps household names out of the top tiers in huge pools (top 250 players max out at Short gain, top 1,200 at Chunk play, top 4,000 at Explosive). When several players share a name, the name scores as its best-known holder who fits.
 
-Sundays are themed, starting with a first one on No. 16 (December 30, 2026): one famous player fits all seven prompts. He is a checkdown every time, and everyone else counts once, because the prompts overlap. After the seventh play comes a bonus play: one guess at who he was, for 50 yards.
+Every day is themed from No. 18 (January 1, 2027) on, after a first one on No. 16: one famous player fits all seven prompts. He is a checkdown every time, and everyone else counts once, because the prompts overlap. After the seventh play comes a bonus play: one guess at who he was, for 50 yards.
 
 A miss always says why: **Real player, doesn't fit** (with his position, teams and years) or **Not found**. One-letter typos are corrected automatically; anything further off, or a last name on its own, gets a "Did you mean?" with the clock stopped. A last name alone plays as typed when five or fewer players ever had it and one clearly fits ("Ingold"), unless he would be a deep ball; those take the full name. Nothing is suggested while typing; common nicknames fold together (Mike = Michael, Bill = William).
 
@@ -27,7 +27,7 @@ A miss always says why: **Real player, doesn't fit** (with his position, teams a
 Open `index.html` in a browser. No build step, no server.
 
 ```sh
-npm test                          # engine + data checks
+npm test                          # engine + data checks; about two minutes
 python3 tools/fetch_pageviews.py         # slow; Wikipedia rate-limits, resumable
 python3 tools/fetch_recent_pageviews.py  # young players (rookies lack PFR links in Wikidata)
 python3 tools/build_data.py       # rebuilds js/players-data.js from .cache/
@@ -61,4 +61,4 @@ A puzzle keeps the player data it launched with. `index.html` loads `js/players-
 
 `CATALOG` in `engine.js` holds the prompt families. Each day draws one letter prompt, one team, two quirks (presidents, colors, jobs, animals, matching initials, Mc, short and long surnames, hyphens, Jr./III, journeymen, 15-season careers, kickers and punters, one-season careers), plus one each from team mixes (position on a team, or two teams), people (first names, colleges) and position by decade (1990s on, since puzzle No. 15). Every third day from No. 17 on, a combine prompt (40 time, bench press, vertical, broad jump) stands in for one of the quirks; a miss shows the player's real number. Rotating categories walk a fixed shuffle, so a prompt returns only after the rest of its category has been used. Puzzle No. 1 is `LAUNCH` (2026-12-15).
 
-`js/themes.js` holds 30 themes, enough through July 18, 2027; after that they start over from the first. Add new ones at the end. A theme can use any prompt in `CATALOG` plus the extra families in `themeSpecs` (any college, last-name initials, the 2020s, one-franchise careers). Don't add those to `CATALOG`: any change there reshuffles every daily puzzle. Opened from disk or localhost, `index.html?n=20` plays a puzzle before its day.
+`js/themes.js` holds 148 themes, enough through May 27, 2027; after that they start over from the first. Since themes took over every day, the draw above only replays earlier puzzles; a theme can use any prompt in `CATALOG`, combine prompts included, plus the extra families in `themeSpecs` (any college, more first names, last-name initials, the 2020s, one-franchise careers). Add new themes at the end, and keep any prompt from returning within nine days (a test checks). Don't add prompts to `CATALOG`: any change there reshuffles the earlier puzzles. Opened from disk or localhost, `index.html?n=20` plays a puzzle before its day.
