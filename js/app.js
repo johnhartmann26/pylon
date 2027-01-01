@@ -78,7 +78,54 @@
   // What comes next: a prompt, the bonus play, or null when the drive is over.
   const nextPlay = () => (save.plays.length < PLAYS_PER_DAY ? save.plays.length : themed && !save.bonus ? BONUS : null);
   const callOpen = () => canCall && !save.bonus && save.plays.length > 0 && save.plays.length < PLAYS_PER_DAY;
-  const callLabel = () => `Call your shot · ${DB.callYards(n, save.plays.length)} yds`;
+
+  // ---------------------------------------------------------------- call your shot
+
+  // The early guess, staged like solving the puzzle on a game show. It looks like nothing else in the
+  // game, says what it is the first time it comes up, and asks once more before it starts: backing
+  // out of the guess itself moves on to the next play, for less.
+  const SEEN_KEY = "deepball:v2:call-seen";
+  const callWorth = () => DB.callYards(n, save.plays.length);
+  function offerHTML() {
+    const first = !store.get(SEEN_KEY, false);
+    store.set(SEEN_KEY, true);
+    const steps = [1, 2, 3, 4, 5].map((k) => {
+      const at = Math.min(save.plays.length, 5);
+      return `<li class="${k < at ? "gone" : k === at ? "on" : ""}">${DB.callYards(n, k)}</li>`;
+    });
+    return `<p class="solve-k">Call your shot</p>
+      ${first ? `<p class="solve-why">One famous player fits all ${PLAYS_PER_DAY} prompts. Guess early, win more.</p>` : ""}
+      <ol class="ladder" aria-label="Pays ${callWorth()} yards now">${steps.join("")}</ol>
+      <button class="btn solve-go" type="button" data-solve="ask">I know who it is</button>`;
+  }
+  function confirmHTML() {
+    return `<p class="solve-k">Solve it for ${callWorth()} yards?</p>
+      <p class="solve-why">You only get one guess.</p>
+      <ul class="recap">${cluesHTML()}</ul>
+      <div class="solve-row">
+        <button class="btn solve-no" type="button" data-solve="no">Not yet</button>
+        <button class="btn solve-go" type="button" data-solve="yes">Solve it</button>
+      </div>`;
+  }
+  // Runs the offer inside `box`. `onAsk(true)` when the question opens, `onAsk(false)` when it closes.
+  function offerCall(box, start, onAsk = () => {}) {
+    let askedAt = 0;
+    box.innerHTML = offerHTML();
+    box.onclick = (e) => {
+      const what = e.target.closest("[data-solve]")?.dataset.solve;
+      if (!what || !callOpen()) return;
+      if (what === "ask") {
+        askedAt = Date.now();
+        box.innerHTML = confirmHTML();
+        Sound.play("ask");
+        onAsk(true);
+      } else if (Date.now() - askedAt < 350) return; // the second half of a double tap
+      else if (what === "no") {
+        box.innerHTML = offerHTML();
+        onAsk(false);
+      } else start();
+    };
+  }
   const totalYards = () => made().reduce((s, p) => s + p.yards, 0);
   const hms = (sec) =>
     [Math.floor(sec / 3600), Math.floor((sec % 3600) / 60), sec % 60].map((v) => String(v).padStart(2, "0")).join(":");
@@ -136,22 +183,21 @@
         <p class="dateline">${esc(dateLabel(n, { weekday: "long", month: "long", day: "numeric", year: "numeric" }))}</p>
         ${n === live() ? "" : todayHTML()}
         <h1 class="pitch">The less famous, the farther it goes.</h1>
-        ${themed ? `<p class="theme"><b>${canCall ? "Call your shot" : "Themed puzzle"}</b>One famous player fits all ${PLAYS_PER_DAY} prompts, for ${TIERS[1].yards} yards each time. Anyone else counts once. ${callRules()}</p>` : ""}
-        ${callOpen() ? `<button class="btn shot" id="call-now">${callLabel()}</button>` : ""}
-        <p class="lead">Name a player who fits the prompt. Say it’s “Played for the ${esc(db.teamNick(ex.team))}”:</p>
+        ${themed ? `<p class="theme"><b>${canCall ? "Call your shot" : "Themed puzzle"}</b>${callRules()}</p>` : ""}
+        ${callOpen() ? `<div class="solve" id="call-now"></div>` : ""}
+        <p class="lead">Say the prompt is “Played for the ${esc(db.teamNick(ex.team))}”:</p>
         <table class="tiers"><tbody>${rows}</tbody></table>
-        <p class="fine">${PLAYS_PER_DAY} plays, ${PLAY_SECONDS} seconds each. Every play starts where the last one landed. Wrong guesses are free, so keep firing.</p>
+        <p class="fine">${PLAYS_PER_DAY} plays, ${PLAY_SECONDS} seconds each. Wrong guesses are free.</p>
         <button class="btn" id="go">${next === 0 ? "Kick off" : next === BONUS ? "Bonus play" : `Resume at play ${next + 1}`}</button>
         ${archiveHTML()}
       </section>`;
     document.getElementById("go").addEventListener("click", () => startPlay());
-    document.getElementById("call-now")?.addEventListener("click", () => startPlay(BONUS));
+    const now = document.getElementById("call-now");
+    if (now) offerCall(now, () => startPlay(BONUS));
   }
-  function callRules() {
-    if (!canCall) return `Name him at the end for ${DB.callYards(n, PLAYS_PER_DAY)} bonus yards.`;
-    const [a, b, c, d, e] = [1, 2, 3, 4, 5].map((k) => DB.callYards(n, k));
-    return `You get one guess at who he is, after any play: ${a} yards after the first, then ${b}, ${c}, ${d}, and ${e} from there on.${n >= DB.WEEKLY_LEVELS ? " He’s easiest on Monday and toughest on Saturday." : ""}`;
-  }
+  // Says nothing about what he pays on a prompt: a player who knew that would spot him by his yards.
+  const callRules = () => `One famous player fits all ${PLAYS_PER_DAY} prompts. ${
+    canCall ? `Guess him early for up to ${DB.callYards(n, 1)} yards.` : `Name him at the end for ${DB.callYards(n, PLAYS_PER_DAY)} bonus yards.`}`;
 
   // ---------------------------------------------------------------- play
 
@@ -215,15 +261,15 @@
             <span class="clock" id="clock" role="timer" aria-label="Seconds left"></span>
             <label class="sr" for="g">Your answer</label>
             <input id="g" type="text" autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other" autocapitalize="words" autocorrect="off" spellcheck="false" enterkeyhint="go" placeholder="Type a player">
-            <button class="btn" type="submit">Snap</button>
+            <button class="btn" id="snap" type="submit">Snap</button>
           </form>
           <button class="link" id="punt" type="button">Punt (0 yds)</button>
-          <button class="btn shot" id="shot" type="button"></button>
+          <div class="solve" id="shot" role="group" aria-label="Call your shot"></div>
           <button class="btn" id="next" type="button"></button>
         </div>
       </section>`;
     const el = (id) => document.getElementById(id);
-    stage = { root: app.firstElementChild, input: el("g"), fb: el("fb"), form: el("guess"), clock: el("clock"), call: el("call"), plate: el("plate"), yds: el("yds"), pips: el("pips"), next: el("next"), shot: el("shot"), punt: el("punt") };
+    stage = { root: app.firstElementChild, input: el("g"), fb: el("fb"), form: el("guess"), clock: el("clock"), call: el("call"), plate: el("plate"), yds: el("yds"), pips: el("pips"), next: el("next"), shot: el("shot"), snap: el("snap"), punt: el("punt") };
     // Handlers for the play in progress; renderPlay and showResult fill them in.
     stage.on = {};
     const mute = el("mute");
@@ -235,7 +281,6 @@
     stage.input.addEventListener("keydown", (e) => stage.on.keydown?.(e));
     stage.fb.addEventListener("click", (e) => stage.on.pick?.(e));
     stage.punt.addEventListener("click", () => stage.on.punt?.());
-    stage.shot.addEventListener("click", () => stage.on.shot?.());
     stage.next.addEventListener("click", () => stage.on.next?.());
     stage.root.addEventListener("click", (e) => { if (!e.target.closest("button")) stage.on.tap?.(); });
     // Keep the keyboard up when a button is pressed.
@@ -250,6 +295,7 @@
 
   // "Name an NFL player whose last name starts with B." -> "whose last name starts with B"
   const recap = (q) => q.replace(/^Name (an? |anyone )(NFL )?(player )?/, "").replace(/\.$/, "");
+  const cluesHTML = () => prompts.slice(0, save.plays.length).map((q) => `<li>${esc(recap(q.q))}</li>`).join("");
   function renderPlay() {
     const { idx } = save.cur;
     const p = prompts[idx];
@@ -264,17 +310,21 @@
     stage.pips.innerHTML = pipsHTML(made().length);
     const bonusPlay = idx === BONUS;
     const early = bonusPlay && save.plays.length < PLAYS_PER_DAY; // he can still keep his guess for later
-    stage.punt.textContent = early ? "Not yet, next play" : "Punt (0 yds)";
+    const solving = bonusPlay && canCall;
+    document.body.classList.toggle("solving", solving);
+    stage.punt.textContent = early ? "Not yet" : "Punt (0 yds)";
+    stage.snap.textContent = solving ? "Solve" : "Snap";
+    input.placeholder = solving ? "Who is he?" : "Type a player";
     stage.pips.setAttribute("aria-label", bonusPlay ? "Bonus play" : `Play ${idx + 1} of ${PLAYS_PER_DAY}`);
     stage.call.innerHTML = "";
     fb.innerHTML = "";
     form.classList.remove("asking");
     input.value = "";
     stage.plate.innerHTML = `
-      <p class="meta">${bonusPlay ? `${early ? "Call your shot" : "Bonus play"} · ${DB.callYards(n, save.plays.length)} yards · one guess` : `Play ${idx + 1} of ${PLAYS_PER_DAY} · ${fmt(p.size)} answers · ${fmt(p.counts[5])} deep balls`}</p>
-      <h1 class="prompt">${esc(early ? "Who will fit all seven prompts?" : p.q)}</h1>
+      <p class="meta">${bonusPlay ? `${canCall ? "" : "Bonus play · "}${DB.callYards(n, save.plays.length)} yards · one guess` : `Play ${idx + 1} of ${PLAYS_PER_DAY} · ${fmt(p.size)} answers · ${fmt(p.counts[5])} deep balls`}</p>
+      <h1 class="prompt">${esc(solving ? "Who fits them all?" : p.q)}</h1>
       ${p.note ? `<p class="note">${esc(p.note)}</p>` : ""}
-      ${bonusPlay ? `<ul class="recap">${prompts.slice(0, save.plays.length).map((q) => `<li>${esc(recap(q.q))}</li>`).join("")}</ul>` : ""}`;
+      ${bonusPlay ? `<ul class="recap">${cluesHTML()}</ul>` : ""}`;
     stage.plate.classList.remove("in");
     void stage.plate.offsetWidth;
     stage.plate.classList.add("in");
@@ -282,7 +332,7 @@
     Field.set({ yard: base, marks: marksBefore(made().length), px: playPx(), lines: !bonusPlay, glide: true });
     onFit = () => Field.anchor(playPx());
     if (secs <= 0) return early ? keepGuess() : finish({ kind: "time" });
-    Sound.play("prompt");
+    Sound.play(solving ? "solve" : "prompt");
 
     const addMiss = (text, why) => {
       if (!save.cur.misses.some((x) => x.text.toLowerCase() === text.toLowerCase())) save.cur.misses.push({ text, why });
@@ -388,7 +438,7 @@
       submit(input.value.trim());
     };
     stage.on.punt = () => (early ? keepGuess() : finish({ kind: "punt" }));
-    stage.on.next = stage.on.tap = stage.on.shot = null;
+    stage.on.next = stage.on.tap = null;
     let ticked = null;
 
     const tick = () => {
@@ -476,6 +526,8 @@
     const { call, input } = stage;
     const began = Date.now();
     let landedAt = 0;
+    let asking = false; // "Solve it?" is up: Enter must not answer it or skip past it
+    document.body.classList.remove("solving", "asking-shot");
     phase("flight");
     onFit = null;
     stage.fb.innerHTML = "";
@@ -502,7 +554,7 @@
           <p class="call-yds t${play.tier}">${play.yards ? `+${play.yards}` : "0"} yds${!bonusPlay && play.yards >= TD_YARDS ? " · Touchdown" : ""}</p>
           ${secret ? "" : play.name || bonusPlay ? `<p class="picked">${esc(db.P.name[who])}</p>
             <p class="dt">${esc(db.card(who, prompts[idx]))}</p>` : ""}
-          ${bonusPlay ? (play.out === "wrong" ? `<p class="dt">You said ${esc(play.name)}.${secret ? " You’ll find out who he is at the end." : ""}</p>` : "") : play.name ? `<p class="dt">No. ${fmt(play.rank)} of ${fmt(play.of)} by fame${notes.length ? `. ${esc(notes.join(" "))}` : ""}</p>` : ""}
+          ${bonusPlay ? (play.out === "wrong" ? `<p class="dt">You said ${esc(play.name)}.${secret ? " He’s revealed at the end." : ""}</p>` : "") : play.name ? `<p class="dt">No. ${fmt(play.rank)} of ${fmt(play.of)} by fame${notes.length ? `. ${esc(notes.join(" "))}` : ""}</p>` : ""}
         </div>`;
       stage.yds.classList.remove("slam");
       if (play.yards) {
@@ -513,10 +565,14 @@
       if (play.yards >= TD_YARDS) Field.celebrate();
       stage.next.textContent = last ? "Final score" : nextPlay() === BONUS ? "Bonus play" : "Next play";
       stage.shot.hidden = !callOpen();
-      stage.shot.textContent = callLabel();
+      if (callOpen()) offerCall(stage.shot, () => go(BONUS), (up) => {
+        asking = up;
+        document.body.classList.toggle("asking-shot", up);
+      });
     };
     const go = (to) => {
       if (last) return replay();
+      document.body.classList.remove("asking-shot");
       input.focus({ preventScroll: true });
       startPlay(to);
     };
@@ -524,8 +580,8 @@
     // a double-tapped Enter.
     stage.on = {
       next: () => { if (landedAt) go(); },
-      shot: () => { if (landedAt && callOpen()) go(BONUS); },
       submit: () => {
+        if (asking) return;
         if (landedAt) { if (Date.now() - landedAt > 350) go(); } else if (Date.now() - began > 350) Field.skip();
       },
       tap: () => { if (!landedAt && Date.now() - began > 350) Field.skip(); },

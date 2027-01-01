@@ -57,6 +57,7 @@
     tick: () => tone(880, 45, { vol: 0.07 }),
     reject: () => { tone(150, 130, { type: "sawtooth", to: 95 }); tone(120, 150, { type: "sawtooth", to: 70, at: 0.1 }); },
     ask: () => { tone(440, 70); tone(587, 90, { at: 0.08 }); },
+    solve: () => [392, 523, 659, 784].forEach((f, i) => tone(f, i === 3 ? 320 : 110, { at: i * 0.1 })),
     throw: () => noise(420, { from: 500, to: 2600, vol: 0.28, attack: 0.12 }),
     line: (tier) => tone(STEPS[tier], 130, { vol: 0.13 }),
     land: (tier) => {
