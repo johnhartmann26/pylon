@@ -308,6 +308,28 @@ test("one letter off plays; further off asks who was meant", () => {
   }
 });
 
+test("a little-known sound-alike asks about the famous one", () => {
+  const raiders = prompt("team", "team-LV");
+  const hit = E.judge(db, raiders, "Derek Car");
+  assert.equal(hit.kind, "hit");
+  assert.equal(P.name[hit.score.id], "Derek Carr");
+  for (const typed of ["Derrick Car", "Derrick Carr", "Derick Carr", "Derreck Carr"]) {
+    for (const p of [raiders, ravens]) { // whether or not he fits: the question is no hint
+      const r = E.judge(db, p, typed);
+      assert.equal(r.kind, "ask", `${typed}, ${p.id}`);
+      assert.ok(r.ids.some((id) => P.name[id] === "Derek Carr"), typed);
+    }
+  }
+  // The 1991 Ram himself still counts where he fits.
+  const rams = E.judge(db, prompt("team", "team-LAR"), "Derrick Carr");
+  assert.equal(rams.kind, "hit");
+  assert.equal(P.name[rams.score.id], "Derrick Carr");
+  // On the bonus play it asks instead of spending the one guess.
+  const bonus = E.bonusPrompt(db, E.puzzleFor(db, 18));
+  assert.equal(E.judge(db, bonus, "Derrick Carr").kind, "ask");
+  assert.equal(E.judge(db, bonus, "Derek Carr").kind, "nofit");
+});
+
 test("a rare last name plays when it is clear who is meant, but never for a deep ball", () => {
   const both = prompt("teamMix", "pair-LAC-MIA");
   const r = E.judge(db, both, "ingold");

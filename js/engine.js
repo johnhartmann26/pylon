@@ -605,6 +605,8 @@
   // anchor counts once; `used` lists the players already taken today.
   function judge(db, prompt, input, used = []) {
     const r = judgeName(db, prompt, input);
+    const meant = soundAlikes(db, prompt, r);
+    if (meant.length) return { kind: "ask", ids: meant };
     if (prompt.wanted !== undefined && r.kind === "hit" && r.score.id !== prompt.wanted) return { kind: "nofit", ids: [r.score.id], readAs: r.readAs };
     if (r.kind !== "hit" || prompt.anchor === undefined) return r;
     return r.score.id !== prompt.anchor && used.includes(r.score.id) ? { kind: "used", id: r.score.id } : r;
@@ -675,6 +677,21 @@
     if (a === b) return 1;
     const spelled = alike(a, b);
     return Math.max(spelled, (spelled + alike(sound(a), sound(b))) / 2);
+  }
+  // "Derrick Carr" is a real player, a 1991 Ram, but nearly everyone typing it means Derek Carr. When
+  // a guess lands on a little-known player who would be a miss, ask about the well-known ones with the
+  // same last name and a first name that sounds the same. Asked whether or not they fit, so the
+  // question is never a hint.
+  function soundAlikes(db, prompt, r) {
+    const miss = r.kind === "nofit" ? Math.min(...r.ids) : r.kind === "hit" && prompt.wanted !== undefined ? r.score.id : null;
+    if (miss === null || miss === prompt.wanted || db.P.fame[miss] >= SURNAME_MIN_FAME) return [];
+    const first = (id) => db.norm[id].split(" ")[0];
+    const f = first(miss);
+    return (db.byLast.get(db.last[miss]) || []).filter((id) => {
+      const g = first(id);
+      return db.P.fame[id] >= SURNAME_MIN_FAME && db.key[id] !== db.key[miss] && Math.min(f.length, g.length) >= 4
+        && sound(f) === sound(g) && likeness(f, g) >= 0.75;
+    }).slice(0, 3);
   }
   const namesCache = new WeakMap();
   function knownNames(db) {

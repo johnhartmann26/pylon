@@ -22,7 +22,7 @@ Every day is themed from No. 18 (January 1, 2027) on, after a first one on No. 1
 
 From No. 21 (Monday, January 4) the players follow the week like the New York Times crossword: easiest to name on Monday, hardest on Saturday, Sunday about a Thursday. Only the player gets harder, not the prompts.
 
-A miss always says why: **Real player, doesn't fit** (with his position, teams and years) or **Not found**. One-letter typos are corrected automatically; anything further off, or a last name on its own, gets a "Did you mean?" with the clock stopped. A last name alone plays as typed when five or fewer players ever had it and one clearly fits ("Ingold"), unless he would be a deep ball; those take the full name. Nothing is suggested while typing; common nicknames fold together (Mike = Michael, Bill = William).
+A miss always says why: **Real player, doesn't fit** (with his position, teams and years) or **Not found**. One-letter typos are corrected automatically; anything further off, or a last name on its own, gets a "Did you mean?" with the clock stopped. So does a little-known player who would be a miss but sounds like a famous one ("Derrick Carr", a 1991 Ram, asks about Derek Carr). A last name alone plays as typed when five or fewer players ever had it and one clearly fits ("Ingold"), unless he would be a deep ball; those take the full name. Nothing is suggested while typing; common nicknames fold together (Mike = Michael, Bill = William).
 
 ## Run
 
