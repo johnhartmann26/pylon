@@ -369,8 +369,8 @@ test("daily themes: one famous player fits every prompt, and only he does", () =
       const r = E.judge(db, p, theme.player);
       assert.equal(r.kind, "hit", `${theme.player}: ${p.q}`);
       assert.equal(r.score.id, anchor);
-      assert.equal(r.score.tier, 1, `${theme.player}: ${p.q}`);
-      assert.ok(r.score.rank <= 10, `${theme.player} is not an obvious answer to ${p.q}`);
+      if (!E.earlyCall(n)) assert.equal(r.score.tier, 1, `${theme.player}: ${p.q}`);
+      else assert.deepEqual(r.score, E.scoreOf(db, E.buildPrompt(db, E.themeSpecs(db).get(p.id)), anchor), "he scores like anyone else");
       assert.ok(p.size >= 30 && p.counts[5] >= 15, `${p.id}: ${p.size} answers, ${p.counts[5]} deep`);
       assert.equal(p.counts.reduce((a, b) => a + b), p.size);
       assert.ok(!(p.decade < 1990), p.q);
@@ -393,7 +393,33 @@ test("from No. 18 every day has a theme, and no prompt returns within nine days"
   }
 });
 
-test("on a themed puzzle everyone but the theme player counts once", () => {
+test("from No. 19 the clues hone in on the player instead of giving him away", () => {
+  const known = P.fame.map((f, id) => (f >= 300 ? id : -1)).filter((id) => id >= 0);
+  const logs = Array(7).fill(0);
+  let days = 0;
+  E.THEMES.forEach((theme, i) => {
+    const n = E.themeDay(i);
+    if (!E.earlyCall(n)) return;
+    days++;
+    let left = known;
+    E.puzzleFor(db, n).forEach((p, k) => {
+      left = left.filter((id) => p.valid.has(id));
+      logs[k] += Math.log2(left.length);
+      if (k === 0) assert.ok(left.length >= 50, `No. ${n}, ${theme.player}: ${left.length} left after one clue`);
+      if (k === 1) assert.ok(left.length >= 10, `No. ${n}, ${theme.player}: ${left.length} left after two clues`);
+    });
+  });
+  const typical = logs.map((l) => 2 ** (l / days));
+  assert.ok(typical[0] > 200 && typical[1] > 60 && typical[2] > 18 && typical[3] > 5, typical.map((x) => x.toFixed(1)).join(" "));
+});
+
+test("most players to guess are recent", () => {
+  const upcoming = E.THEMES.filter((_, i) => E.earlyCall(E.themeDay(i)));
+  const recent = upcoming.filter((t) => P.y1[db.byKey.get(E.nameKey(t.player))[0]] >= 2018);
+  assert.ok(recent.length >= upcoming.length * 0.9, `${recent.length} of ${upcoming.length}`);
+});
+
+test("on a themed puzzle everyone but the theme player counts once, and from No. 19 he does too", () => {
   const [, byDecade, , , , atTB, atNE] = E.puzzleFor(db, 16);
   const brady = E.judge(db, atTB, "Tom Brady").score.id;
   const gronk = E.judge(db, atTB, "Rob Gronkowski").score.id;
@@ -401,6 +427,11 @@ test("on a themed puzzle everyone but the theme player counts once", () => {
   assert.equal(E.judge(db, byDecade, "Tom Brady", [brady]).kind, "hit");
   assert.equal(E.judge(db, atNE, "Rob Gronkowski", [brady]).kind, "hit");
   assert.deepEqual(E.judge(db, atNE, "Rob Gronkowski", [gronk]), { kind: "used", id: gronk });
+  // From No. 19 he counts once too, so playing him twice doesn't show who he is.
+  const kelce = E.puzzleFor(db, 19);
+  const id = kelce[0].anchor;
+  assert.equal(E.judge(db, kelce[1], "Travis Kelce").kind, "hit");
+  assert.deepEqual(E.judge(db, kelce[1], "Travis Kelce", [id]), { kind: "used", id });
   // Ordinary puzzles are unchanged: a name can come up twice.
   assert.equal(E.judge(db, prompt("team", "team-NE"), "Rob Gronkowski", [gronk]).kind, "hit");
 });

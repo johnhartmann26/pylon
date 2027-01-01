@@ -259,7 +259,8 @@
   const lastIn = (list) => (db, id) => list.includes(db.last[id]);
 
   // Prompt families shared by the daily catalog and the themes.
-  const teamPosSpec = (db, t, [p, label]) => ({ id: `teampos-${t}-${p}`, q: `Name a ${label} who played for the ${db.teamNick(t)}.`, note: FRANCHISE_NOTES[t] || "", teams: [t], homeTeam: t, test: (db, id) => db.P.pos[id] === p && db.hasTeam(id, t) });
+  const article = (word) => (/^[aeiou]/i.test(word) ? "an" : "a");
+  const teamPosSpec = (db, t, [p, label]) => ({ id: `teampos-${t}-${p}`, q: `Name ${article(label)} ${label} who played for the ${db.teamNick(t)}.`, note: FRANCHISE_NOTES[t] || "", teams: [t], homeTeam: t, test: (db, id) => db.P.pos[id] === p && db.hasTeam(id, t) });
   const namedSpec = (f) => {
     const canon = CANON_FIRST.get(f.toLowerCase()) || f.toLowerCase();
     const group = NICKNAMES.find((g) => g[0] === canon);
@@ -270,7 +271,7 @@
     id: `college-${normalize(c).replace(/ /g, "-")}`, q: `Name an NFL player who went to ${c}.`, note: "College data covers most players since the 1970s.", test: (db, id) => db.wentTo(id, i),
   });
   const decadeSpec = (d, [p, label]) => ({
-    id: `decade-${d}-${p}`, decade: d, q: `Name a ${label} who played in the ${d}s.`, test: (db, id) => db.P.pos[id] === p && db.P.y0[id] <= d + 9 && db.P.y1[id] >= d,
+    id: `decade-${d}-${p}`, decade: d, q: `Name ${article(label)} ${label} who played in the ${d}s.`, test: (db, id) => db.P.pos[id] === p && db.P.y0[id] <= d + 9 && db.P.y1[id] >= d,
   });
 
   // Combine prompts, from puzzle No. 17 on. P.combine holds [40 time, bench reps, vertical, broad jump,
@@ -480,6 +481,14 @@
     "Kenneth", "Luke", "Mark", "Matt", "Nick", "Patrick", "Philip", "Randy", "Richard", "Rod", "Tim", "Todd",
     "Ty", "Warren", "Zach",
   ];
+  const DIVISIONS = {
+    "AFC East": ["BUF", "MIA", "NE", "NYJ"], "AFC North": ["BAL", "CIN", "CLE", "PIT"],
+    "AFC South": ["HOU", "IND", "JAX", "TEN"], "AFC West": ["DEN", "KC", "LV", "LAC"],
+    "NFC East": ["DAL", "NYG", "PHI", "WAS"], "NFC North": ["CHI", "DET", "GB", "MIN"],
+    "NFC South": ["ATL", "CAR", "NO", "TB"], "NFC West": ["ARI", "LAR", "SF", "SEA"],
+  };
+  const SIDES = [["skill", "running back, receiver or tight end", "RWT"], ["defense", "defensive player", "DLB"]];
+  const OLINE = ["O", "offensive lineman"];
   function themeSpecs(db) {
     if (!themeSpecCache.has(db)) {
       const specs = [
@@ -489,6 +498,20 @@
         ...POS_PROMPTS.map((pos) => decadeSpec(2020, pos)),
         ...db.P.franchises.flatMap((t) => POS_PROMPTS.slice(5).map((pos) => teamPosSpec(db, t, pos))),
         ...Array.from("ABCDEFGHIJKLMNOPQRSTUVWXYZ", (L) => ({ id: `last-${L.toLowerCase()}`, q: `Name an NFL player whose last name starts with ${L}.`, test: (db, id) => db.last[id][0] === L.toLowerCase() })),
+        // Broad ones, to open a drive without giving the player away.
+        ...Array.from("CDEHILMNRST", (L) => ({ id: `letter-${L.toLowerCase()}`, q: `Name an NFL player with the letter ${L} in his name.`, test: (db, id) => db.norm[id].includes(L.toLowerCase()) })),
+        ...Array.from("ABCDEFGHIJKLMNOPQRSTUVWXYZ", (L) => ({ id: `first-${L.toLowerCase()}`, q: `Name an NFL player whose first name starts with ${L}.`, test: (db, id) => db.norm[id][0] === L.toLowerCase() })),
+        ...Object.entries(DIVISIONS).map(([name, teams]) => ({ id: `division-${name.replace(" ", "-")}`, q: `Name anyone who played for an ${name} team.`, note: `${teams.map(db.teamNick).join(", ")}.`, test: (db, id) => teams.some((t) => db.hasTeam(id, t)) })),
+        ...[2010, 2020].flatMap((d) => SIDES.map(([side, label, pos]) => ({ id: `side-${d}-${side}`, decade: d, q: `Name a ${label} who played in the ${d}s.`, test: (db, id) => pos.includes(db.P.pos[id]) && db.P.y0[id] <= d + 9 && db.P.y1[id] >= d }))),
+        ...Array.from({ length: 27 }, (_, i) => 2000 + i).map((y) => ({ id: `rookie-${y}`, q: `Name a player whose first NFL season was ${y}.`, note: "His first year on a roster.", test: (db, id) => db.P.y0[id] === y })),
+        ...[2000, 2010, 2020].map((d) => ({ id: `debut-${d}`, decade: d, q: `Name a player who came into the NFL in the ${d}s.`, test: (db, id) => db.P.y0[id] >= d && db.P.y0[id] <= d + 9 })),
+        ...[4, 5, 6, 7, 8, 9].map((k) => ({ id: `length-${k}`, aboutLast: true, q: `Name an NFL player whose last name has exactly ${k} letters.`, note: "Spaces and hyphens don't count, and neither does Jr.", test: (db, id) => db.norm[id].split(" ").slice(1).join("").length === k })),
+        { id: "active-2026", q: "Name a player who was on a roster in 2026.", test: (db, id) => db.P.y1[id] >= 2026 },
+        { id: "franchises-2", q: "Name a player who played for exactly two NFL franchises.", test: (db, id) => popcount(db.P.teams[id]) === 2 },
+        { id: "seasons-10", q: "Name a player who lasted 10 or more NFL seasons.", test: (db, id) => db.P.ns[id] >= 10 },
+        { id: "franchises-4", q: "Name a player who played for 4 or more NFL franchises.", test: (db, id) => popcount(db.P.teams[id]) >= 4 },
+        ...[2000, 2010, 2020].map((d) => decadeSpec(d, OLINE)),
+        ...db.P.franchises.map((t) => teamPosSpec(db, t, OLINE)),
         { id: "onefranchise", q: "Name a player who spent his whole NFL career with one franchise.", note: "Active players count.", test: (db, id) => popcount(db.P.teams[id]) === 1 },
       ];
       const byId = new Map();
@@ -498,17 +521,19 @@
     return themeSpecCache.get(db);
   }
 
-  // The anchor is the answer everyone will think of, so he is a checkdown on every prompt, whatever
-  // the prompt alone would make him. Nobody else's yardage changes.
-  function themedPuzzle(db, theme) {
+  // Up to No. 18 the anchor was a checkdown on every prompt and could be played on all seven. From No. 19
+  // the guess can come early, so he scores like anyone else and counts once: nothing sets him apart.
+  function themedPuzzle(db, theme, n) {
     const anchor = Math.min(...db.byKey.get(nameKey(theme.player)));
     return theme.prompts.map((pid) => {
       const prompt = buildPrompt(db, themeSpecs(db).get(pid));
       const a = prompt.answers[prompt.byKey.get(db.key[anchor])];
-      prompt.counts[a.tier]--;
-      a.tier = 1;
-      prompt.counts[1]++;
-      return { ...prompt, anchor };
+      if (!earlyCall(n)) {
+        prompt.counts[a.tier]--;
+        a.tier = 1;
+        prompt.counts[1]++;
+      }
+      return { ...prompt, anchor, anchorRepeats: !earlyCall(n) };
     });
   }
 
@@ -524,7 +549,7 @@
 
   function puzzleFor(db, n) {
     const theme = themeFor(n);
-    if (theme) return themedPuzzle(db, theme);
+    if (theme) return themedPuzzle(db, theme, n);
     const r = rng(0x9e3779b1 ^ Math.imul(n, 2654435761));
     const out = [];
     const teamsUsed = new Set();
@@ -609,7 +634,7 @@
     if (meant.length) return { kind: "ask", ids: meant };
     if (prompt.wanted !== undefined && r.kind === "hit" && r.score.id !== prompt.wanted) return { kind: "nofit", ids: [r.score.id], readAs: r.readAs };
     if (r.kind !== "hit" || prompt.anchor === undefined) return r;
-    return r.score.id !== prompt.anchor && used.includes(r.score.id) ? { kind: "used", id: r.score.id } : r;
+    return !(prompt.anchorRepeats && r.score.id === prompt.anchor) && used.includes(r.score.id) ? { kind: "used", id: r.score.id } : r;
   }
 
   function judgeName(db, prompt, input) {
@@ -846,7 +871,7 @@
 
   const api = {
     PLAYS_PER_DAY, PLAY_SECONDS, LAUNCH, TIERS, TD_YARDS, CATALOG, THEMES, BONUS_YARDS, WEEKLY_LEVELS, earlyCall, callYards, INTRO_EXAMPLE,
-    normalize, nameKey, distance, createDB, buildPrompt, puzzleFor, themeFor, themeDay, bonusPrompt, judge, scoreOf, boardOf, rng,
+    normalize, nameKey, distance, createDB, buildPrompt, themeSpecs, puzzleFor, themeFor, themeDay, bonusPrompt, judge, scoreOf, boardOf, rng,
     easternDate, puzzleNumber, dateForPuzzle, secondsToMidnightEastern, summarize, playEmoji, shareText,
   };
   if (isNode) module.exports = api;
