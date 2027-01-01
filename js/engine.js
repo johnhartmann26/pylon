@@ -20,6 +20,11 @@
   ];
   const TD_YARDS = 80;
   const BONUS_YARDS = 50; // themed puzzles: naming the player who fit every prompt
+  // From No. 19 on the one guess can come early, between any two plays. What it pays after play 1, 2, ... 7:
+  const EARLY_CALL_FROM = 19;
+  const CALL_YARDS = [200, 150, 100, 75, BONUS_YARDS, BONUS_YARDS, BONUS_YARDS];
+  const earlyCall = (n) => n >= EARLY_CALL_FROM;
+  const callYards = (n, after) => (earlyCall(n) ? CALL_YARDS[after - 1] : BONUS_YARDS);
 
   // Scoring model. Each player has a familiarity score (fame / 100, about 0-5.5): hand ratings 1-5
   // set the band, data (Wikipedia readership, résumé) orders within it. For a prompt, a player's
@@ -459,6 +464,7 @@
   // ordinary puzzle, and from No. 18 on every day takes the next theme, starting over after the last.
   const FIRST_THEME = 16;
   const DAILY_THEMES = 18;
+  const WEEKLY_LEVELS = 21; // from this Monday on, players get harder to name from Monday to Saturday
   const themeDay = (i) => (i === 0 ? FIRST_THEME : DAILY_THEMES + i - 1); // puzzle number of the i-th theme
   function themeFor(n) {
     if (n === FIRST_THEME) return THEMES[0];
@@ -506,8 +512,13 @@
     });
   }
 
-  // The play after the last one: name the anchor. Judged like any prompt, with one right answer.
-  const bonusPrompt = (db, puzzle) => buildPrompt(db, { id: "bonus", q: "Who fits all seven prompts?", test: (_, id) => id === puzzle[0].anchor });
+  // The bonus play: name the anchor. A guess is read against every player there is and only then
+  // compared with him, so "Did you mean?" and bare last names never hint at who he is.
+  const everyoneCache = new WeakMap();
+  function bonusPrompt(db, puzzle) {
+    if (!everyoneCache.has(db)) everyoneCache.set(db, buildPrompt(db, { id: "bonus", test: () => true }));
+    return { ...everyoneCache.get(db), q: "Who fits all seven prompts?", wanted: puzzle[0].anchor };
+  }
 
   const usable = (p) => p.size >= MIN_POOL && p.counts[5] >= 5;
 
@@ -594,6 +605,7 @@
   // anchor counts once; `used` lists the players already taken today.
   function judge(db, prompt, input, used = []) {
     const r = judgeName(db, prompt, input);
+    if (prompt.wanted !== undefined && r.kind === "hit" && r.score.id !== prompt.wanted) return { kind: "nofit", ids: [r.score.id], readAs: r.readAs };
     if (r.kind !== "hit" || prompt.anchor === undefined) return r;
     return r.score.id !== prompt.anchor && used.includes(r.score.id) ? { kind: "used", id: r.score.id } : r;
   }
@@ -795,12 +807,12 @@
 
   // ---------------------------------------------------------------- results
 
-  // `bonus` is the bonus play of a themed puzzle, once made.
-  function summarize(plays, bonus) {
+  // `bonus` is the bonus play of a themed puzzle, once made; `bonusMax` is the most it could have paid.
+  function summarize(plays, bonus, bonusMax = BONUS_YARDS) {
     return {
       total: plays.reduce((s, p) => s + (p.yards || 0), 0) + (bonus ? bonus.yards : 0),
       touchdowns: plays.filter((p) => p.yards >= TD_YARDS).length,
-      max: PLAYS_PER_DAY * TD_YARDS + (bonus ? BONUS_YARDS : 0),
+      max: PLAYS_PER_DAY * TD_YARDS + (bonus ? bonusMax : 0),
     };
   }
   function playEmoji(play) {
@@ -809,14 +821,14 @@
   }
   function shareText(n, plays, url, bonus) {
     const s = summarize(plays, bonus);
-    const row = plays.map(playEmoji).join("") + (bonus ? ` ${bonus.yards ? "⭐" : "⬛"}` : "");
+    const row = plays.map(playEmoji).join("") + (bonus ? ` ${bonus.yards ? "⭐" : "⬛"}${bonus.yards && bonus.after < PLAYS_PER_DAY ? ` after play ${bonus.after}` : ""}` : "");
     const lines = [`Deep Ball No. ${n}`, `${s.total} yds · ${s.touchdowns} TD`, row];
     if (url) lines.push(url);
     return lines.join("\n");
   }
 
   const api = {
-    PLAYS_PER_DAY, PLAY_SECONDS, LAUNCH, TIERS, TD_YARDS, CATALOG, THEMES, BONUS_YARDS, INTRO_EXAMPLE,
+    PLAYS_PER_DAY, PLAY_SECONDS, LAUNCH, TIERS, TD_YARDS, CATALOG, THEMES, BONUS_YARDS, WEEKLY_LEVELS, earlyCall, callYards, INTRO_EXAMPLE,
     normalize, nameKey, distance, createDB, buildPrompt, puzzleFor, themeFor, themeDay, bonusPrompt, judge, scoreOf, boardOf, rng,
     easternDate, puzzleNumber, dateForPuzzle, secondsToMidnightEastern, summarize, playEmoji, shareText,
   };

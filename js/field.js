@@ -324,7 +324,7 @@
       moves = [];
       const base = scene.base, aFrom = scene.anchor, aTo = (px / S) / H;
       const side = Math.round(base / 5) % 2 ? -1 : 1;
-      const WIND = 0.28, SPEED = 34;
+      const WIND = 0.28, SPEED = Math.max(34, yards / 3); // a 200-yard bonus shouldn't take six seconds
       const secs = WIND + 0.3 + yards / SPEED;
       Object.assign(scene, { lines: true, passed: 0 });
       scene.receiver = { yard: base, x: side * 22, pose: "runL" };

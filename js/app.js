@@ -1,6 +1,6 @@
 (function () {
   const DB = window.DeepBall;
-  const { PLAYS_PER_DAY, PLAY_SECONDS, TIERS, TD_YARDS, BONUS_YARDS, Field, Sound } = DB;
+  const { PLAYS_PER_DAY, PLAY_SECONDS, TIERS, TD_YARDS, Field, Sound } = DB;
   const app = document.getElementById("app");
   const fmt = (x) => x.toLocaleString("en-US");
 
@@ -15,7 +15,8 @@
   const prompts = DB.puzzleFor(db, n);
   const anchor = prompts[0].anchor; // themed puzzles: the player who fits every prompt
   const themed = anchor !== undefined;
-  const BONUS = PLAYS_PER_DAY; // index of the bonus play, after the last prompt
+  const BONUS = PLAYS_PER_DAY; // index of the bonus play in `prompts`, whenever it is made
+  const canCall = themed && DB.earlyCall(n); // the bonus guess can come early, for more yards
   if (themed) prompts.push(DB.bonusPrompt(db, prompts));
 
   // A tab can outlive its day: phones bring back yesterday's page without reloading it. Coming back
@@ -70,8 +71,14 @@
 
   const esc = (s) =>
     String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-  // Every play made, the bonus play of a themed puzzle included.
-  const made = () => (save.bonus ? [...save.plays, save.bonus] : save.plays);
+  // Every play made, in order. The bonus play sits where it was made: `after` counts the plays before it.
+  const bonusAt = () => save.bonus.after ?? PLAYS_PER_DAY;
+  const made = () => (save.bonus ? [...save.plays.slice(0, bonusAt()), save.bonus, ...save.plays.slice(bonusAt())] : save.plays);
+  const spot = (idx) => (idx === BONUS ? (save.bonus ? bonusAt() : save.plays.length) : idx + (save.bonus && bonusAt() <= idx ? 1 : 0));
+  // What comes next: a prompt, the bonus play, or null when the drive is over.
+  const nextPlay = () => (save.plays.length < PLAYS_PER_DAY ? save.plays.length : themed && !save.bonus ? BONUS : null);
+  const callOpen = () => canCall && !save.bonus && save.plays.length > 0 && save.plays.length < PLAYS_PER_DAY;
+  const callLabel = () => `Call your shot · ${DB.callYards(n, save.plays.length)} yds`;
   const totalYards = () => made().reduce((s, p) => s + p.yards, 0);
   const hms = (sec) =>
     [Math.floor(sec / 3600), Math.floor((sec % 3600) / 60), sec % 60].map((v) => String(v).padStart(2, "0")).join(":");
@@ -82,8 +89,9 @@
   };
 
   // Each play starts where the last one landed. A play with no gain leaves no pylon.
-  const yardsBefore = (idx) => made().slice(0, idx).reduce((sum, p) => sum + p.yards, 0);
-  const marksBefore = (idx) => made().slice(0, idx).map((p, i) => ({ yard: yardsBefore(i + 1), tier: p.tier })).filter((m) => m.tier);
+  // `k` is a place in made(), not a prompt number.
+  const yardsBefore = (k) => made().slice(0, k).reduce((sum, p) => sum + p.yards, 0);
+  const marksBefore = (k) => made().slice(0, k).map((p, i) => ({ yard: yardsBefore(i + 1), tier: p.tier })).filter((m) => m.tier);
   const phase = (name) => { document.body.dataset.phase = name; };
 
   // The stage fills whatever the on-screen keyboard leaves visible.
@@ -114,8 +122,8 @@
     stopTimer();
     onFit = null;
     phase("intro");
-    const next = save.plays.length;
-    Field.set({ yard: totalYards(), marks: marksBefore(next), px: HERO_PX });
+    const next = nextPlay();
+    Field.set({ yard: totalYards(), marks: marksBefore(made().length), px: HERO_PX });
     const ex = DB.INTRO_EXAMPLE;
     const rows = ex.names
       .map((name, i) => {
@@ -128,21 +136,27 @@
         <p class="dateline">${esc(dateLabel(n, { weekday: "long", month: "long", day: "numeric", year: "numeric" }))}</p>
         ${n === live() ? "" : todayHTML()}
         <h1 class="pitch">The less famous, the farther it goes.</h1>
-        ${themed ? `<p class="theme"><b>Themed puzzle</b>One famous player fits all ${PLAYS_PER_DAY} prompts, for ${TIERS[1].yards} yards each time. Anyone else counts once. Name him at the end for ${BONUS_YARDS} bonus yards.</p>` : ""}
+        ${themed ? `<p class="theme"><b>${canCall ? "Call your shot" : "Themed puzzle"}</b>One famous player fits all ${PLAYS_PER_DAY} prompts, for ${TIERS[1].yards} yards each time. Anyone else counts once. ${callRules()}</p>` : ""}
+        ${callOpen() ? `<button class="btn shot" id="call-now">${callLabel()}</button>` : ""}
         <p class="lead">Name a player who fits the prompt. Say it’s “Played for the ${esc(db.teamNick(ex.team))}”:</p>
         <table class="tiers"><tbody>${rows}</tbody></table>
         <p class="fine">${PLAYS_PER_DAY} plays, ${PLAY_SECONDS} seconds each. Every play starts where the last one landed. Wrong guesses are free, so keep firing.</p>
         <button class="btn" id="go">${next === 0 ? "Kick off" : next === BONUS ? "Bonus play" : `Resume at play ${next + 1}`}</button>
         ${archiveHTML()}
       </section>`;
-    document.getElementById("go").addEventListener("click", startPlay);
+    document.getElementById("go").addEventListener("click", () => startPlay());
+    document.getElementById("call-now")?.addEventListener("click", () => startPlay(BONUS));
+  }
+  function callRules() {
+    if (!canCall) return `Name him at the end for ${DB.callYards(n, PLAYS_PER_DAY)} bonus yards.`;
+    const [a, b, c, d, e] = [1, 2, 3, 4, 5].map((k) => DB.callYards(n, k));
+    return `You get one guess at who he is, after any play: ${a} yards after the first, then ${b}, ${c}, ${d}, and ${e} from there on.${n >= DB.WEEKLY_LEVELS ? " He’s easiest on Monday and toughest on Saturday." : ""}`;
   }
 
   // ---------------------------------------------------------------- play
 
   const READ_MS = 3000; // time to read the prompt before the clock starts; typing starts it early
-  function startPlay() {
-    const idx = save.plays.length;
+  function startPlay(idx = nextPlay()) {
     if (idx === 0 && expired()) return location.reload(); // the intro sat open past midnight
     if (!save.cur || save.cur.idx !== idx) {
       const starts = Date.now() + READ_MS;
@@ -204,11 +218,12 @@
             <button class="btn" type="submit">Snap</button>
           </form>
           <button class="link" id="punt" type="button">Punt (0 yds)</button>
+          <button class="btn shot" id="shot" type="button"></button>
           <button class="btn" id="next" type="button"></button>
         </div>
       </section>`;
     const el = (id) => document.getElementById(id);
-    stage = { root: app.firstElementChild, input: el("g"), fb: el("fb"), form: el("guess"), clock: el("clock"), call: el("call"), plate: el("plate"), yds: el("yds"), pips: el("pips"), next: el("next") };
+    stage = { root: app.firstElementChild, input: el("g"), fb: el("fb"), form: el("guess"), clock: el("clock"), call: el("call"), plate: el("plate"), yds: el("yds"), pips: el("pips"), next: el("next"), shot: el("shot"), punt: el("punt") };
     // Handlers for the play in progress; renderPlay and showResult fill them in.
     stage.on = {};
     const mute = el("mute");
@@ -219,7 +234,8 @@
     stage.input.addEventListener("input", (e) => stage.on.input?.(e));
     stage.input.addEventListener("keydown", (e) => stage.on.keydown?.(e));
     stage.fb.addEventListener("click", (e) => stage.on.pick?.(e));
-    el("punt").addEventListener("click", () => stage.on.punt?.());
+    stage.punt.addEventListener("click", () => stage.on.punt?.());
+    stage.shot.addEventListener("click", () => stage.on.shot?.());
     stage.next.addEventListener("click", () => stage.on.next?.());
     stage.root.addEventListener("click", (e) => { if (!e.target.closest("button")) stage.on.tap?.(); });
     // Keep the keyboard up when a button is pressed.
@@ -245,25 +261,27 @@
     const { input, fb, form } = stage;
     const base = totalYards();
     stage.yds.textContent = base;
-    stage.pips.innerHTML = pipsHTML(idx);
+    stage.pips.innerHTML = pipsHTML(made().length);
     const bonusPlay = idx === BONUS;
+    const early = bonusPlay && save.plays.length < PLAYS_PER_DAY; // he can still keep his guess for later
+    stage.punt.textContent = early ? "Not yet, next play" : "Punt (0 yds)";
     stage.pips.setAttribute("aria-label", bonusPlay ? "Bonus play" : `Play ${idx + 1} of ${PLAYS_PER_DAY}`);
     stage.call.innerHTML = "";
     fb.innerHTML = "";
     form.classList.remove("asking");
     input.value = "";
     stage.plate.innerHTML = `
-      <p class="meta">${bonusPlay ? `Bonus play · ${BONUS_YARDS} yards · one guess` : `Play ${idx + 1} of ${PLAYS_PER_DAY} · ${fmt(p.size)} answers · ${fmt(p.counts[5])} deep balls`}</p>
-      <h1 class="prompt">${esc(p.q)}</h1>
+      <p class="meta">${bonusPlay ? `${early ? "Call your shot" : "Bonus play"} · ${DB.callYards(n, save.plays.length)} yards · one guess` : `Play ${idx + 1} of ${PLAYS_PER_DAY} · ${fmt(p.size)} answers · ${fmt(p.counts[5])} deep balls`}</p>
+      <h1 class="prompt">${esc(early ? "Who will fit all seven prompts?" : p.q)}</h1>
       ${p.note ? `<p class="note">${esc(p.note)}</p>` : ""}
-      ${bonusPlay ? `<ul class="recap">${prompts.slice(0, BONUS).map((q) => `<li>${esc(recap(q.q))}</li>`).join("")}</ul>` : ""}`;
+      ${bonusPlay ? `<ul class="recap">${prompts.slice(0, save.plays.length).map((q) => `<li>${esc(recap(q.q))}</li>`).join("")}</ul>` : ""}`;
     stage.plate.classList.remove("in");
     void stage.plate.offsetWidth;
     stage.plate.classList.add("in");
     input.focus({ preventScroll: true });
-    Field.set({ yard: base, marks: marksBefore(idx), px: playPx(), lines: !bonusPlay, glide: true });
+    Field.set({ yard: base, marks: marksBefore(made().length), px: playPx(), lines: !bonusPlay, glide: true });
     onFit = () => Field.anchor(playPx());
-    if (secs <= 0) return finish({ kind: "time" });
+    if (secs <= 0) return early ? keepGuess() : finish({ kind: "time" });
     Sound.play("prompt");
 
     const addMiss = (text, why) => {
@@ -369,8 +387,8 @@
       }
       submit(input.value.trim());
     };
-    stage.on.punt = () => finish({ kind: "punt" });
-    stage.on.next = stage.on.tap = null;
+    stage.on.punt = () => (early ? keepGuess() : finish({ kind: "punt" }));
+    stage.on.next = stage.on.tap = stage.on.shot = null;
     let ticked = null;
 
     const tick = () => {
@@ -386,6 +404,7 @@
     const timeUp = () => {
       const r = asked.length ? { kind: "time" } : judge(input.value);
       if (r.kind === "hit") return finish({ kind: "hit", score: r.score, readAs: r.readAs, shared: r.sharedName });
+      if (early) return keepGuess();
       finish({ kind: "time" });
     };
 
@@ -393,13 +412,22 @@
     timer = setInterval(tick, 200);
     tick();
   }
+  // Backed out of an early call, or let its clock run out: the guess is still there, for less.
+  function keepGuess() {
+    stopTimer();
+    save.cur = null;
+    persist();
+    stage.input.focus({ preventScroll: true });
+    startPlay();
+  }
   function finish(result) {
     stopTimer();
     if (!save.cur) return;
     const idx = save.cur.idx;
     const s = result.score;
     if (idx === BONUS) {
-      save.bonus = { out: result.kind, name: s ? db.P.name[s.id] : result.name || null, yards: s ? BONUS_YARDS : 0, tier: s ? 4 : 0 };
+      const after = save.plays.length;
+      save.bonus = { out: result.kind, name: s ? db.P.name[s.id] : result.name || null, yards: s ? DB.callYards(n, after) : 0, tier: s ? 4 : 0, after };
     } else save.plays[idx] = {
       out: result.kind,
       name: s ? db.P.name[s.id] : null,
@@ -440,10 +468,11 @@
 
   // The ball goes up, the call climbs a tier at each line it crosses, and it lands.
   function showResult(idx) {
-    const play = made()[idx];
-    const base = yardsBefore(idx);
-    const last = idx === prompts.length - 1;
+    const play = made()[spot(idx)];
+    const base = yardsBefore(spot(idx));
+    const last = nextPlay() === null;
     const bonusPlay = idx === BONUS;
+    const secret = bonusPlay && !play.yards && !last; // a wrong early call doesn't give him away
     const { call, input } = stage;
     const began = Date.now();
     let landedAt = 0;
@@ -470,10 +499,10 @@
       call.innerHTML = `
         <p class="call-big landed t${play.tier}">${esc(big)}</p>
         <div class="call-card">
-          <p class="call-yds t${play.tier}">${play.yards ? `+${play.yards}` : "0"} yds${play.yards >= TD_YARDS ? " · Touchdown" : ""}</p>
-          ${play.name || bonusPlay ? `<p class="picked">${esc(db.P.name[who])}</p>
+          <p class="call-yds t${play.tier}">${play.yards ? `+${play.yards}` : "0"} yds${!bonusPlay && play.yards >= TD_YARDS ? " · Touchdown" : ""}</p>
+          ${secret ? "" : play.name || bonusPlay ? `<p class="picked">${esc(db.P.name[who])}</p>
             <p class="dt">${esc(db.card(who, prompts[idx]))}</p>` : ""}
-          ${bonusPlay ? (play.out === "wrong" ? `<p class="dt">You said ${esc(play.name)}</p>` : "") : play.name ? `<p class="dt">No. ${fmt(play.rank)} of ${fmt(play.of)} by fame${notes.length ? `. ${esc(notes.join(" "))}` : ""}</p>` : ""}
+          ${bonusPlay ? (play.out === "wrong" ? `<p class="dt">You said ${esc(play.name)}.${secret ? " You’ll find out who he is at the end." : ""}</p>` : "") : play.name ? `<p class="dt">No. ${fmt(play.rank)} of ${fmt(play.of)} by fame${notes.length ? `. ${esc(notes.join(" "))}` : ""}</p>` : ""}
         </div>`;
       stage.yds.classList.remove("slam");
       if (play.yards) {
@@ -482,17 +511,20 @@
         Sound.play("land", play.tier);
       } else Sound.play("none");
       if (play.yards >= TD_YARDS) Field.celebrate();
-      stage.next.textContent = last ? "Final score" : idx + 1 === BONUS ? "Bonus play" : "Next play";
+      stage.next.textContent = last ? "Final score" : nextPlay() === BONUS ? "Bonus play" : "Next play";
+      stage.shot.hidden = !callOpen();
+      stage.shot.textContent = callLabel();
     };
-    const go = () => {
+    const go = (to) => {
       if (last) return replay();
       input.focus({ preventScroll: true });
-      startPlay();
+      startPlay(to);
     };
     // Enter, a tap or the button: cut the flight short, then move on. The short waits absorb
     // a double-tapped Enter.
     stage.on = {
       next: () => { if (landedAt) go(); },
+      shot: () => { if (landedAt && callOpen()) go(BONUS); },
       submit: () => {
         if (landedAt) { if (Date.now() - landedAt > 350) go(); } else if (Date.now() - began > 350) Field.skip();
       },
@@ -520,7 +552,7 @@
   function themeHTML() {
     if (!themed) return "";
     const { out, name, yards } = save.bonus;
-    const guess = yards ? `Bonus: +${yards} yards.` : out === "wrong" ? `No bonus. You said ${name}.` : "No bonus.";
+    const guess = yards ? `Bonus: +${yards} yards${bonusAt() < PLAYS_PER_DAY ? `, called after play ${bonusAt()}` : ""}.` : out === "wrong" ? `No bonus. You said ${name}.` : "No bonus.";
     return `<p class="theme"><b>${esc(db.P.name[anchor])} fit all ${PLAYS_PER_DAY}</b>${esc(db.card(anchor))}<br>${esc(guess)}</p>`;
   }
 
@@ -540,7 +572,7 @@
     phase("final");
     scrollTo(0, 0);
     Field.set({ yard: totalYards(), marks: marksBefore(prompts.length), px: HERO_PX, numbers: false });
-    const s = DB.summarize(save.plays, save.bonus);
+    const s = DB.summarize(save.plays, save.bonus, DB.callYards(n, 1));
     const streak = store.get(STREAK_KEY, null);
     // Today's result links to the front page, so a link opened tomorrow lands on tomorrow's puzzle.
     const url = `${location.origin}${location.pathname}${n === live() ? "" : `?n=${n}`}`;
@@ -602,7 +634,7 @@
 
   // ---------------------------------------------------------------- boot
 
-  if (made().length >= prompts.length) renderFinal();
-  else if (save.cur && save.cur.idx === save.plays.length) renderPlay(); // reload mid-play: same clock keeps running
+  if (nextPlay() === null) renderFinal();
+  else if (save.cur && (save.cur.idx === nextPlay() || (save.cur.idx === BONUS && callOpen()))) renderPlay(); // reload mid-play: same clock keeps running
   else renderIntro();
 })();

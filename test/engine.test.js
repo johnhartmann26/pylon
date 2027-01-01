@@ -386,7 +386,6 @@ test("on a themed puzzle everyone but the theme player counts once", () => {
 test("the bonus play takes the theme player and nobody else", () => {
   E.THEMES.forEach((theme, i) => {
     const bonus = E.bonusPrompt(db, E.puzzleFor(db, E.themeDay(i)));
-    assert.equal(bonus.size, 1);
     assert.equal(E.judge(db, bonus, theme.player).kind, "hit", theme.player);
     const other = theme.player === "Eli Manning" ? "Joe Montana" : "Eli Manning";
     assert.equal(E.judge(db, bonus, other).kind, "nofit");
@@ -397,6 +396,39 @@ test("the bonus play takes the theme player and nobody else", () => {
   assert.equal(E.summarize(plays).max, 560);
   assert.equal(E.shareText(20, plays, "", { yards: 50 }), "Deep Ball No. 20\n85 yds · 0 TD\n⬜⬜⬜⬜⬜⬜⬜ ⭐");
   assert.equal(E.shareText(20, plays, "", { yards: 0 }), "Deep Ball No. 20\n35 yds · 0 TD\n⬜⬜⬜⬜⬜⬜⬜ ⬛");
+});
+
+test("a wrong bonus guess reads the same as a right one until it is played", () => {
+  // No. 19 is Travis Kelce. Before, "Kelce" won outright and any other last name was a free miss.
+  const bonus = E.bonusPrompt(db, E.puzzleFor(db, 19));
+  const other = E.bonusPrompt(db, E.puzzleFor(db, 20));
+  for (const text of ["Kelce", "Kelcie", "Brady", "Gronkowski", "Polamalu", "Strahan", "Smith", "Zzyzx Qqq"]) {
+    const [a, b] = [bonus, other].map((p) => E.judge(db, p, text));
+    const played = (r) => (["hit", "nofit"].includes(r.kind) ? "played" : JSON.stringify(r));
+    assert.equal(played(a), played(b), text);
+  }
+  assert.equal(E.judge(db, bonus, "Jason Kelce").kind, "nofit");
+  assert.equal(E.judge(db, bonus, "Travis Kelcee").kind, "hit");
+});
+
+test("from No. 19 the bonus guess can come early, for more yards", () => {
+  assert.deepEqual([1, 2, 3, 4, 5, 6, 7].map((k) => E.callYards(19, k)), [200, 150, 100, 75, 50, 50, 50]);
+  assert.deepEqual([16, 18].map((n) => [E.earlyCall(n), E.callYards(n, 7)]), [[false, 50], [false, 50]]);
+  const plays = Array.from({ length: 7 }, () => ({ yards: 5 }));
+  assert.equal(E.shareText(20, plays, "", { yards: 150, after: 2 }), "Deep Ball No. 20\n185 yds · 0 TD\n⬜⬜⬜⬜⬜⬜⬜ ⭐ after play 2");
+  assert.ok(E.shareText(20, plays, "", { yards: 50, after: 7 }).endsWith("⬜ ⭐"));
+  assert.ok(E.shareText(20, plays, "", { yards: 0, after: 2 }).endsWith("⬜ ⬛"));
+  assert.equal(E.summarize(plays, { yards: 150, after: 2 }, 200).max, 760);
+});
+
+test("players get harder from Monday to Saturday", () => {
+  const byWeekday = [4, 1, 2, 3, 4, 5, 6]; // Sunday first
+  E.THEMES.forEach((theme, i) => {
+    const n = E.themeDay(i);
+    if (n < E.WEEKLY_LEVELS) return assert.equal(theme.level, undefined);
+    assert.equal(theme.level, byWeekday[E.dateForPuzzle(n).getUTCDay()], `No. ${n}, ${theme.player}`);
+  });
+  assert.equal(E.dateForPuzzle(E.WEEKLY_LEVELS).getUTCDay(), 1);
 });
 
 test("a school has one name, and transfers count for each of theirs", () => {
