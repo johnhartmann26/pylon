@@ -37,6 +37,10 @@ python3 tools/fetch_recent_pageviews.py  # young players (rookies lack PFR links
 python3 tools/build_data.py       # rebuilds js/players-data.js from .cache/
 ```
 
+## Visitor counts
+
+[GoatCounter](https://www.goatcounter.com/) counts visits, without cookies, at deepball.goatcounter.com. `js/app.js` also sends three events: `start` (kickoff), `finish` (seventh play done) and `share` (Copy result tapped). Older puzzles send `archive-start` and so on. Nothing is counted from disk or localhost. To leave your own plays out, open the site once per browser with `#toggle-goatcounter` on the end of the address.
+
 ## How fame is measured
 
 `tools/build_data.py` merges every nflverse season roster from 1920 to 2026 into one record per player (33,258 players), maps old team codes to today's franchises (Houston Oilers count for the Titans), and links each player to English Wikipedia through Wikidata's Pro Football Reference ID. Fame blends 60-day Wikipedia pageviews with the number of language editions covering the player, then discounts players with one to three seasons, so a sprinter or actor with a cup of coffee in the league stays a deep cut. Titles whose pageviews haven't been fetched get the median for their edition count.

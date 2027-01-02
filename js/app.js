@@ -67,6 +67,14 @@
     store.set(STREAK_KEY, s);
   }
 
+  // Visitor counts (GoatCounter): start, finish and share, with older puzzles counted apart.
+  // Best effort: nothing happens when the script is blocked or still loading.
+  function count(name) {
+    try {
+      window.goatcounter.count({ path: n === today ? name : `archive-${name}`, title: name, event: true });
+    } catch {}
+  }
+
   // ---------------------------------------------------------------- helpers
 
   const esc = (s) =>
@@ -208,6 +216,7 @@
       const starts = Date.now() + READ_MS;
       save.cur = { idx, starts, deadline: starts + PLAY_SECONDS * 1000, misses: [] };
       persist();
+      if (idx === 0) count("start");
     }
     renderPlay();
   }
@@ -493,7 +502,10 @@
     save.cur = null;
     pause = null;
     persist();
-    if (idx === PLAYS_PER_DAY - 1) recordStreak();
+    if (idx === PLAYS_PER_DAY - 1) {
+      recordStreak();
+      count("finish");
+    }
     showResult(idx);
   }
 
@@ -667,6 +679,7 @@
 
     const btn = document.getElementById("share");
     btn.addEventListener("click", async () => {
+      count("share");
       try {
         await navigator.clipboard.writeText(share);
         btn.textContent = "Copied";
